@@ -5,7 +5,8 @@ import * as schema from "./schema";
 export type Db = ReturnType<typeof makeDb>;
 
 function makeDb(url: string) {
-  return drizzle(postgres(url, { max: 5 }), { schema });
+  // prepare: false works with Supabase's connection pooler (port 6543), which serverless hosts need.
+  return drizzle(postgres(url, { max: 5, prepare: false }), { schema });
 }
 
 let cached: Db | undefined;
