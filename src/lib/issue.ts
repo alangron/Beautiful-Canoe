@@ -25,6 +25,28 @@ export type IssueGig = {
   firstSeenAt: Date;
 };
 
+export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number };
+export type IssueAlbum = {
+  key: string;
+  artistKey: string;
+  title: string;
+  year: number | null;
+  studio: boolean | null;
+  acclaimed: boolean | null;
+  scores: { source: string; text: string; url: string | null }[];
+  wikiUrl: string | null;
+};
+export type Gap = {
+  artist: string;
+  title: string;
+  year: number | null;
+  plays: number;
+  favourite: { title: string; plays: number };
+  scores: { source: string; text: string; url: string | null }[];
+  wikiUrl: string | null;
+  deezerUrl: string;
+};
+
 export type Headline = { artistKeys: string[]; artists: string[]; title: string; url: string; source: string; date: Date };
 export type GigRow = {
   date: string;
@@ -45,12 +67,67 @@ export type Issue = {
   nothingNew: string[];
   justAnnounced: GigRow[];
   comingUp: GigRow[];
+  gaps: Gap[];
 };
 
 const DAY = 86_400_000;
 export const NEWS_DAYS = 10;
 export const ANNOUNCED_DAYS = 14;
 export const GIG_HORIZON_DAYS = 365;
+/** Gaps: only artists among a reader's top GAP_TOP_ARTISTS, whose favourite album has at least GAP_MIN_TOP_PLAYS plays. */
+export const GAP_TOP_ARTISTS = 40;
+export const GAP_MIN_TOP_PLAYS = 30;
+export const GAPS_PER_ISSUE = 5;
+
+export function deezerSearch(artist: string, album: string): string {
+  return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`)}/album`;
+}
+
+/**
+ * Well-reviewed albums by artists the reader plays a lot but has barely played:
+ * under 15 plays, or under 10% of their favourite album by that artist.
+ * One per artist, rotated each issue so the picks change week to week.
+ */
+export function findGaps(opts: {
+  number: number;
+  rankedArtistKeys: string[];
+  nameOf: (key: string) => string;
+  readerAlbums: IssueReaderAlbum[];
+  albums: IssueAlbum[];
+}): Gap[] {
+  const byArtist = new Map<string, IssueReaderAlbum[]>();
+  for (const ra of opts.readerAlbums) {
+    const list = byArtist.get(ra.artistKey) ?? [];
+    list.push(ra);
+    byArtist.set(ra.artistKey, list);
+  }
+  const plays = new Map(opts.readerAlbums.map((r) => [r.albumKey, r.plays]));
+  const candidates: Gap[] = [];
+  for (const key of opts.rankedArtistKeys.slice(0, GAP_TOP_ARTISTS)) {
+    const fav = (byArtist.get(key) ?? []).sort((a, b) => b.plays - a.plays)[0];
+    if (!fav || fav.plays < GAP_MIN_TOP_PLAYS) continue;
+    const gap = opts.albums
+      .filter((a) => a.artistKey === key && a.acclaimed && a.studio !== false && a.key !== fav.albumKey)
+      .map((a) => ({ a, n: plays.get(a.key) ?? 0 }))
+      .filter(({ n }) => n < 15 || n < fav.plays * 0.1)
+      .sort((x, y) => x.n - y.n || (y.a.year ?? 0) - (x.a.year ?? 0))[0];
+    if (!gap) continue;
+    const artist = opts.nameOf(key);
+    candidates.push({
+      artist,
+      title: gap.a.title,
+      year: gap.a.year,
+      plays: gap.n,
+      favourite: { title: fav.title, plays: fav.plays },
+      scores: gap.a.scores,
+      wikiUrl: gap.a.wikiUrl,
+      deezerUrl: deezerSearch(artist, gap.a.title),
+    });
+  }
+  if (candidates.length <= GAPS_PER_ISSUE) return candidates;
+  const start = ((opts.number - 1) * GAPS_PER_ISSUE) % candidates.length;
+  return Array.from({ length: GAPS_PER_ISSUE }, (_, i) => candidates[(start + i) % candidates.length]);
+}
 
 /** The Saturday that names the issue: the most recent Saturday on or before `d` (UTC). */
 export function issueSaturday(d: Date): Date {
@@ -65,6 +142,8 @@ export function buildIssue(input: {
   artists: IssueArtist[];
   articles: IssueArticle[];
   gigs: IssueGig[];
+  readerAlbums?: IssueReaderAlbum[];
+  albums?: IssueAlbum[];
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -154,5 +233,12 @@ export function buildIssue(input: {
     nothingNew: ranked.filter((k) => !covered.has(k)).map(nameOf),
     justAnnounced,
     comingUp,
+    gaps: findGaps({
+      number,
+      rankedArtistKeys: ranked,
+      nameOf,
+      readerAlbums: input.readerAlbums ?? [],
+      albums: input.albums ?? [],
+    }),
   };
 }

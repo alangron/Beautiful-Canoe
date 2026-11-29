@@ -100,3 +100,27 @@ export async function readerTopArtists(user: string, f: Fetch = fetch): Promise<
   ]);
   return mergeTopArtists({ "12month": y, "3month": q, overall: all });
 }
+
+export type AlbumPlays = { artist: string; title: string; plays: number };
+
+/** Remove edition noise so "Album (Deluxe Edition)" and "Album" count as one album. */
+export function albumKey(artist: string, title: string): string {
+  const t = title
+    .replace(/\s*[([][^)\]]*(deluxe|edition|remaster|expanded|anniversary|bonus|version)[^)\]]*[)\]]/gi, "")
+    .replace(/\s+-\s+(deluxe|remaster).*$/i, "");
+  return `${artistKey(artist)}|${artistKey(t)}`;
+}
+
+/** A reader's album play counts, all time (up to 1,000 albums). */
+export async function userTopAlbums(user: string, f: Fetch = fetch): Promise<AlbumPlays[]> {
+  const body = await call({ method: "user.gettopalbums", user, period: "overall", limit: "1000" }, f);
+  const list: { name: string; playcount: string; artist: { name: string } }[] = body.topalbums?.album ?? [];
+  return list.map((a) => ({ artist: a.artist.name, title: a.name, plays: Number(a.playcount) }));
+}
+
+/** An artist's most popular albums on Last.fm, used as the list of albums to check for acclaim. */
+export async function artistTopAlbums(name: string, f: Fetch = fetch): Promise<string[]> {
+  const body = await call({ method: "artist.gettopalbums", artist: name, autocorrect: "1", limit: "15" }, f);
+  const list: { name: string }[] = body.topalbums?.album ?? [];
+  return list.map((a) => a.name).filter((n) => n && n !== "(null)");
+}

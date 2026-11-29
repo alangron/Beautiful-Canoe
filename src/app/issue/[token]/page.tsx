@@ -114,6 +114,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             {SECTION_TITLES[s]}
           </a>
         ))}
+        {issue.gaps.length > 0 && <a href="#gaps">Gaps</a>}
         <a href="#gigs">Gigs</a>
       </nav>
 
@@ -172,6 +173,49 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         </section>
       ))}
 
+      {issue.gaps.length > 0 && (
+        <section className={`band${sections.length % 2 === 0 ? " alt" : ""}`} id="gaps">
+          <div className="wrap">
+            <h2>Gaps in your collection</h2>
+            <p className="src intro">Well-reviewed albums by artists you play a lot, that you&apos;ve barely played.</p>
+            <ul className="list">
+              {issue.gaps.map((g) => (
+                <li key={`${g.artist}-${g.title}`} className="gap">
+                  <div className="who">
+                    {g.artist}
+                    {g.year && <time>{g.year}</time>}
+                  </div>
+                  <span className="hl">{g.title}</span>
+                  <div className="plays">
+                    <b>
+                      {g.plays} {g.plays === 1 ? "play" : "plays"}
+                    </b>{" "}
+                    · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
+                  </div>
+                  <div className="scores">
+                    {g.scores.map((sc, i) => (
+                      <span key={sc.source}>
+                        {i > 0 && " · "}
+                        {sc.url ? <a href={sc.url}>{`${sc.source} ${sc.text}`}</a> : `${sc.source} ${sc.text}`}
+                      </span>
+                    ))}
+                    {g.wikiUrl && (
+                      <>
+                        {" · "}
+                        <a href={`${g.wikiUrl}#Critical_reception`}>Reviews on Wikipedia</a>
+                      </>
+                    )}
+                  </div>
+                  <a className="dz" href={g.deezerUrl}>
+                    Listen on Deezer ↗
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       <section className="band" id="gigs">
         <div className="wrap">
           <h2>Gigs</h2>
@@ -193,7 +237,10 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
               <a href={kofi}>Buy me a beer</a>
             </p>
           )}
-          <p className="muted">Some ticket links may earn a small commission. Data from Last.fm, Bandsintown and Ticketmaster.</p>
+          <p className="muted">
+            Some ticket links may earn a small commission. Data from Last.fm, Bandsintown, Ticketmaster and Wikipedia
+            (CC BY-SA).
+          </p>
         </div>
       </footer>
     </>

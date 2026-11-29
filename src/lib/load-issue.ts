@@ -1,10 +1,10 @@
-import { eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
 import { buildIssue, type Issue } from "./issue";
 import { affiliateRules } from "./tickets";
 
-const { readers, readerArtists, artists, articles, gigs } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs } = schema;
 
 /** Load everything a reader's issue needs and build it. Returns null for an unknown token. */
 export async function loadIssue(db: AnyDb, token: string, now = new Date()): Promise<Issue | null> {
@@ -18,7 +18,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   if (!keys.length) {
     return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], rules: [], now });
   }
-  const [artistRows, articleRows, gigRows] = await Promise.all([
+  const [artistRows, articleRows, gigRows, readerAlbumRows, albumRows] = await Promise.all([
     db.select().from(artists).where(inArray(artists.key, keys)),
     db
       .select()
@@ -26,6 +26,8 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
       // Recent headlines are few (only ones naming a followed artist are stored); buildIssue picks this reader's.
       .where(gte(articles.publishedAt, new Date(now.getTime() - 14 * 86_400_000))),
     db.select().from(gigs).where(inArray(gigs.artistKey, keys)),
+    db.select().from(readerAlbums).where(eq(readerAlbums.readerId, reader.id)),
+    db.select().from(albums).where(and(inArray(albums.artistKey, keys), eq(albums.acclaimed, true))),
   ]);
   return buildIssue({
     reader,
@@ -33,6 +35,8 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     artists: artistRows,
     articles: articleRows,
     gigs: gigRows,
+    readerAlbums: readerAlbumRows,
+    albums: albumRows,
     rules: affiliateRules(),
     now,
   });

@@ -35,16 +35,29 @@ export default function Home({ searchParams }: PageProps<"/">) {
           <div className="logo">
             BEAUTIFUL<span>/</span>CANOE
           </div>
-          <div className="meta">A weekly music paper made from your Last.fm</div>
+          <div className="meta">Your personal music magazine, every week</div>
         </div>
       </header>
       <section className="band">
         <div className="wrap narrow">
-          <h1 className="pitch">News on the artists you actually play, and their gigs in your cities.</h1>
+          <h1 className="pitch">A music magazine written about the artists you actually listen to.</h1>
           <p className="src">
-            Every week: original headlines from outlets like Stereogum, Pitchfork, The Quietus and Kerrang!, linked
-            to the real articles, plus gigs in your home city and two more. Free, no ads.
+            Connect your Last.fm and every week you get your own issue: the news, reviews and interviews about your
+            artists, the acclaimed albums you&apos;ve missed, and their gigs near you. Free, no ads.
           </p>
+          <ul className="features">
+            <li>
+              <b>The news</b>Original headlines from Pitchfork, Stereogum, The Quietus, Kerrang! and more, linked to
+              the real articles and sorted into hip-hop, heavy and indie.
+            </li>
+            <li>
+              <b>Gaps in your collection</b>Critically acclaimed albums by artists you love that you&apos;ve barely
+              played.
+            </li>
+            <li>
+              <b>Gigs</b>Your artists playing your home city and two more, with ticket links.
+            </li>
+          </ul>
           <Suspense>
             <ErrorNote searchParams={searchParams} />
           </Suspense>
