@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Beautiful Canoe",
-  description: "A weekly music magazine built from your Last.fm listening, with gigs in your cities.",
+  description: "Your personal weekly music magazine: news, reviews, overlooked albums and gigs for the artists you listen to on Last.fm.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

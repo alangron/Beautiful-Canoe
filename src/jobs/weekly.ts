@@ -4,12 +4,21 @@ import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
-import { artistTags, readerTopArtists, type WeightedArtist } from "@/lib/lastfm";
+import { type Acclaim, albumAcclaim } from "@/lib/acclaim";
+import {
+  type AlbumPlays,
+  albumKey,
+  artistTags,
+  artistTopAlbums,
+  readerTopArtists,
+  userTopAlbums,
+  type WeightedArtist,
+} from "@/lib/lastfm";
 import { FEEDS, type FeedItem, makeMatcher, readFeed } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyDb = PgDatabase<PgQueryResultHKT, typeof schema, any>;
-const { readers, readerArtists, artists, articles, gigs } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs } = schema;
 
 const DAY = 86_400_000;
 
@@ -19,6 +28,9 @@ export type Sources = {
   tags: (name: string) => Promise<string[]>;
   feeds: () => Promise<FeedItem[]>;
   gigs: (name: string) => Promise<FoundGig[]>;
+  topAlbums: (user: string) => Promise<AlbumPlays[]>;
+  artistAlbums: (name: string) => Promise<string[]>;
+  acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
 };
 
 export const liveSources: Sources = {
@@ -32,6 +44,9 @@ export const liveSources: Sources = {
     const [bit, tm] = await Promise.allSettled([bandsintownGigs(name), ticketmasterGigs(name)]);
     return [...(bit.status === "fulfilled" ? bit.value : []), ...(tm.status === "fulfilled" ? tm.value : [])];
   },
+  topAlbums: (user) => userTopAlbums(user),
+  artistAlbums: (name) => artistTopAlbums(name),
+  acclaim: (artist, album) => albumAcclaim(artist, album),
 };
 
 /** Replace a reader's artist list with their current Last.fm top artists. */
@@ -44,12 +59,25 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
     .onConflictDoNothing();
   await db.delete(readerArtists).where(eq(readerArtists.readerId, readerId));
   await db.insert(readerArtists).values(top.map((a) => ({ readerId, artistKey: a.key, weight: a.weight })));
+
+  // Album plays, for Gaps. Editions of the same album are summed.
+  const plays = new Map<string, { albumKey: string; artistKey: string; title: string; plays: number }>();
+  for (const a of await src.topAlbums(lastfmUser)) {
+    const key = albumKey(a.artist, a.title);
+    const cur = plays.get(key);
+    if (cur) cur.plays += a.plays;
+    else plays.set(key, { albumKey: key, artistKey: key.split("|")[0], title: a.title, plays: a.plays });
+  }
+  await db.delete(readerAlbums).where(eq(readerAlbums.readerId, readerId));
+  const rows = [...plays.values()].map((p) => ({ readerId, ...p }));
+  for (let i = 0; i < rows.length; i += 500) await db.insert(readerAlbums).values(rows.slice(i, i + 500));
+
   await db.update(readers).set({ artistsImportedAt: new Date() }).where(eq(readers.id, readerId));
   return top.length;
 }
 
-export type JobLimits = { readers: number; tagArtists: number; gigArtists: number };
-export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArtists: 150 };
+export type JobLimits = { readers: number; tagArtists: number; gigArtists: number; albumChecks: number };
+export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArtists: 150, albumChecks: 150 };
 
 /**
  * The shared job. Run it daily: each run does a slice of the work, oldest
@@ -58,9 +86,10 @@ export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArt
  * 2. Fetch tags (for sections and the kids filter) for artists missing them.
  * 3. Read every RSS feed and keep headlines naming any known artist.
  * 4. Look up gigs for the artists checked longest ago.
+ * 5. For Gaps: list each artist's main albums and look up their reviews on Wikipedia.
  */
 export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_LIMITS) {
-  const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, gigs: 0, errors: [] as string[] };
+  const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, gigs: 0, albumsChecked: 0, errors: [] as string[] };
   const weekAgo = new Date(now.getTime() - 7 * DAY);
 
   const stale = await db
@@ -147,6 +176,52 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       report.gigArtists++;
     } catch (e) {
       report.errors.push(`gigs ${a.name}: ${(e as Error).message}`);
+    }
+  }
+
+  const needAlbums = await db
+    .select({ key: artists.key, name: artists.name })
+    .from(artists)
+    .where(and(inArray(artists.key, followed), or(isNull(artists.albumsAt), lt(artists.albumsAt, new Date(now.getTime() - 90 * DAY)))))
+    .limit(limits.tagArtists);
+  for (const a of needAlbums) {
+    try {
+      const titles = await src.artistAlbums(a.name);
+      const seen = new Set<string>();
+      const rows = titles
+        .map((title) => ({ key: albumKey(a.name, title), artistKey: a.key, title }))
+        .filter((r) => !seen.has(r.key) && seen.add(r.key));
+      if (rows.length) await db.insert(albums).values(rows).onConflictDoNothing();
+      await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
+    } catch (e) {
+      report.errors.push(`albums ${a.name}: ${(e as Error).message}`);
+    }
+  }
+
+  const unchecked = await db
+    .select({ key: albums.key, title: albums.title, artist: artists.name })
+    .from(albums)
+    .innerJoin(artists, eq(albums.artistKey, artists.key))
+    .where(and(inArray(albums.artistKey, followed), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)))))
+    .orderBy(sql`${albums.checkedAt} asc nulls first`)
+    .limit(limits.albumChecks);
+  for (const al of unchecked) {
+    try {
+      const found = await src.acclaim(al.artist, al.title);
+      await db
+        .update(albums)
+        .set({
+          year: found?.year ?? null,
+          studio: found?.studio ?? null,
+          acclaimed: found?.acclaimed ?? false,
+          scores: (found?.scores ?? []).map(({ source, text, url }) => ({ source, text, url })),
+          wikiUrl: found?.wikiUrl ?? null,
+          checkedAt: now,
+        })
+        .where(eq(albums.key, al.key));
+      report.albumsChecked++;
+    } catch (e) {
+      report.errors.push(`acclaim ${al.artist} – ${al.title}: ${(e as Error).message}`);
     }
   }
 

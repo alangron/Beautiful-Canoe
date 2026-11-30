@@ -38,6 +38,38 @@ export const readerArtists = pgTable(
   (t) => [primaryKey({ columns: [t.readerId, t.artistKey] })],
 );
 
+/** A reader's all-time plays per album (editions merged under one album key). */
+export const readerAlbums = pgTable(
+  "reader_albums",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    albumKey: text("album_key").notNull(),
+    artistKey: text("artist_key").notNull(),
+    title: text("title").notNull(),
+    plays: integer("plays").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.albumKey] })],
+);
+
+/** Shared album record: an artist's main albums and their critical acclaim, looked up once for everyone. */
+export const albums = pgTable(
+  "albums",
+  {
+    key: text("key").primaryKey(), // albumKey(artist, title)
+    artistKey: text("artist_key").notNull(),
+    title: text("title").notNull(),
+    year: integer("year"),
+    studio: boolean("studio"),
+    acclaimed: boolean("acclaimed"),
+    scores: jsonb("scores").$type<{ source: string; text: string; url: string | null }[]>().notNull().default([]),
+    wikiUrl: text("wiki_url"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+  },
+  (t) => [index("albums_artist_idx").on(t.artistKey)],
+);
+
 /** Shared artist record: one row per artist across all readers. */
 export const artists = pgTable("artists", {
   key: text("key").primaryKey(),
@@ -47,6 +79,7 @@ export const artists = pgTable("artists", {
   gigsAt: timestamp("gigs_at", { withTimezone: true }),
   /** First time gigs were looked up; gigs seen on that first look are not "just announced". */
   gigsFirstAt: timestamp("gigs_first_at", { withTimezone: true }),
+  albumsAt: timestamp("albums_at", { withTimezone: true }),
 });
 
 /** A headline from an outlet's RSS feed that mentions at least one known artist. */

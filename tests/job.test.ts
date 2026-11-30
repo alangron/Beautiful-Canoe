@@ -44,6 +44,26 @@ const fake: Sources = {
     { title: "Old Converge news", url: "https://x/4", source: "Lambgoat", publishedAt: new Date("2026-10-01T10:00:00Z") },
   ],
   gigs: async (name) => gigsByArtist[name] ?? [],
+  topAlbums: async () => [
+    { artist: "Geese", title: "Getting Killed", plays: 380 },
+    { artist: "Geese", title: "Getting Killed (Deluxe)", plays: 20 },
+    { artist: "Geese", title: "3D Country", plays: 2 },
+    { artist: "Armand Hammer", title: "Haram", plays: 50 },
+  ],
+  artistAlbums: async (name) =>
+    ({ Geese: ["Getting Killed", "3D Country", "Projector"], "Armand Hammer": ["Haram", "Shrines"] })[name] ?? [],
+  acclaim: async (artist, album) => {
+    const good: Record<string, number> = { "Getting Killed": 9, "3D Country": 8.4, Shrines: 8.1, Haram: 8.5 };
+    const score = good[album];
+    return {
+      wikiTitle: album,
+      wikiUrl: `https://en.wikipedia.org/wiki/${album}`,
+      year: 2023,
+      studio: true,
+      acclaimed: !!score,
+      scores: score ? [{ source: "Pitchfork", text: `${score}/10`, value: score, outOf: 10, url: `https://pitchfork.com/${album}` }] : [],
+    };
+  },
 };
 
 let db: AnyDb;
@@ -102,6 +122,18 @@ describe("daily job and issue", () => {
     await runDaily(db, fake, later);
     const issue = (await loadIssue(db, "tok", later))!;
     expect(issue.justAnnounced.map((g) => g.venue)).toEqual(["Foundry"]);
+  });
+
+  it("picks acclaimed albums the reader has barely played as gaps", async () => {
+    await addReader();
+    await runDaily(db, fake, NOW);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.gaps.map((g) => [g.artist, g.title, g.plays, g.favourite.title, g.favourite.plays])).toEqual([
+      ["Geese", "3D Country", 2, "Getting Killed", 400], // deluxe edition plays merged into the favourite
+      ["Armand Hammer", "Shrines", 0, "Haram", 50],
+    ]);
+    expect(issue.gaps[0].scores[0].url).toBe("https://pitchfork.com/3D Country");
+    expect(issue.gaps[0].deezerUrl).toBe("https://www.deezer.com/search/Geese%203D%20Country/album");
   });
 
   it("returns null for an unknown token", async () => {
