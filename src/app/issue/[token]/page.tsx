@@ -5,7 +5,9 @@ import { Suspense } from "react";
 import { getDb } from "@/db";
 import { SECTION_TITLES, type Section } from "@/lib/genre";
 import type { GigRow, Headline } from "@/lib/issue";
+import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
+import { AutoRefresh } from "./auto-refresh";
 
 export const metadata: Metadata = { title: "Your issue · Beautiful Canoe", robots: { index: false } };
 
@@ -93,6 +95,8 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
   const issue = await loadIssue(getDb(), token);
   if (!issue) notFound();
 
+  const { checked, total } = issue.progress;
+  const building = checked < total;
   const sections = (Object.keys(SECTION_TITLES) as Section[]).filter((s) => issue.sections[s].length);
   const kofi = process.env.KOFI_URL;
   const cost = Number(process.env.MONTHLY_COST_GBP ?? 0);
@@ -120,11 +124,29 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <a href="#gigs">Gigs</a>
       </nav>
 
-      {isNew === "1" && (
-        <p className="band notice">
-          Welcome aboard. Bookmark this page: it&apos;s your private issue link. Headlines and gigs fill in over the
-          next few minutes as we look up your artists.
-        </p>
+      {(isNew === "1" || building) && (
+        <div className="band notice">
+          <div className="wrap">
+            {isNew === "1" && (
+              <p>
+                Welcome aboard.{" "}
+                {emailConfigured()
+                  ? "We've emailed you this link, so you can always find your way back."
+                  : "Bookmark this page: it's your private issue link."}
+              </p>
+            )}
+            {building && (
+              <div className="building">
+                <p>
+                  <b>Your first issue is being built.</b> We&apos;ve looked up {checked} of {total} of your artists so
+                  far. News, gigs and gaps appear as we go, and it should be complete by tomorrow morning.
+                </p>
+                <progress value={checked} max={total} aria-label="Artists looked up" />
+                {isNew === "1" && <AutoRefresh />}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <section className="band cover" id="cover">
@@ -143,7 +165,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                 </div>
               </>
             ) : (
-              <h1>A quiet week for your artists.</h1>
+              <h1>{building ? "Your first issue is on its way." : "A quiet week for your artists."}</h1>
             )}
           </article>
           <aside className="box" aria-label="Artists in this issue">
@@ -157,7 +179,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                 <li key={n}>{n}</li>
               ))}
             </ul>
-            {issue.nothingNew.length > 0 && <p className="off">Nothing new: {issue.nothingNew.join(" · ")}</p>}
+            {!building && issue.nothingNew.length > 0 && <p className="off">Nothing new: {issue.nothingNew.join(" · ")}</p>}
           </aside>
         </div>
       </section>

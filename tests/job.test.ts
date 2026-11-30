@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { type AnyDb, runDaily, type Sources } from "@/jobs/weekly";
+import { type AnyDb, importReaderArtists, runDaily, type Sources } from "@/jobs/weekly";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
 
@@ -134,6 +134,18 @@ describe("daily job and issue", () => {
     ]);
     expect(issue.gaps[0].scores[0].url).toBe("https://pitchfork.com/3D Country");
     expect(issue.gaps[0].deezerUrl).toBe("https://www.deezer.com/search/Geese%203D%20Country/album");
+  });
+
+  it("reports a new reader's issue as being built until their artists are looked up", async () => {
+    await addReader();
+    const [r] = await db.select().from(schema.readers);
+    await importReaderArtists(db, fake, r.id, "someone");
+    const before = (await loadIssue(db, "tok", NOW))!;
+    expect(before.progress.checked).toBe(0);
+    expect(before.progress.total).toBeGreaterThan(0);
+    await runDaily(db, fake, NOW);
+    const after = (await loadIssue(db, "tok", NOW))!;
+    expect(after.progress.checked).toBe(after.progress.total);
   });
 
   it("returns null for an unknown token", async () => {

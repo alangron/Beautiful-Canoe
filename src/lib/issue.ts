@@ -9,7 +9,15 @@ export type IssueReader = {
   hideKids: boolean;
   createdAt: Date;
 };
-export type IssueArtist = { key: string; name: string; tags: string[]; gigsFirstAt: Date | null };
+export type IssueArtist = {
+  key: string;
+  name: string;
+  tags: string[];
+  gigsFirstAt: Date | null;
+  /** When tags and gigs were last looked up; null = not yet (a new reader's issue is still being built). */
+  tagsAt?: Date | null;
+  gigsAt?: Date | null;
+};
 export type IssueArticle = { url: string; title: string; source: string; publishedAt: Date; artistKeys: string[] };
 export type IssueGig = {
   id: string;
@@ -68,6 +76,8 @@ export type Issue = {
   justAnnounced: GigRow[];
   comingUp: GigRow[];
   gaps: Gap[];
+  /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
+  progress: { checked: number; total: number };
 };
 
 const DAY = 86_400_000;
@@ -233,6 +243,13 @@ export function buildIssue(input: {
     nothingNew: ranked.filter((k) => !covered.has(k)).map(nameOf),
     justAnnounced,
     comingUp,
+    progress: {
+      checked: input.readerArtists.filter((ra) => {
+        const a = byKey.get(ra.artistKey);
+        return !!a && a.tagsAt !== null && a.gigsAt !== null;
+      }).length,
+      total: input.readerArtists.length,
+    },
     gaps: findGaps({
       number,
       rankedArtistKeys: ranked,
