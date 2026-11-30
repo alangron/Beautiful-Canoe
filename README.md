@@ -6,7 +6,7 @@ This is Phase 1 of the plan: a working prototype with sign-up, the shared daily 
 
 ## How it works
 
-- **Sign-up** (`src/app/page.tsx`, `src/app/actions.ts`): checks the Last.fm user exists, saves the reader, imports their top artists, and sends them to their private issue link (`/issue/<token>`).
+- **Sign-up** (`src/app/page.tsx`, `src/app/actions.ts`): checks the Last.fm user exists, saves the reader, imports their top artists, emails them their private issue link (`/issue/<token>`) and sends them there. Until the daily job has looked up all their artists, the issue shows a "being built" banner with progress, and refreshes itself on the first visit. Anyone who signs up with an email already in use can have its link emailed again (`src/lib/email.ts`, Resend; sends nothing if `RESEND_API_KEY` is unset).
 - **Daily job** (`src/jobs/weekly.ts`, run by Vercel Cron at `/api/cron`): does a slice of the work each day, oldest first, so it scales without hitting time limits:
   1. Re-imports Last.fm top artists for readers not refreshed in a week (12 months weighted most, then 3 months, then all time).
   2. Fetches Last.fm tags for new artists, used to file them under Hip-hop, Heavy or Indie & beyond, and to hide kids' and Christmas music.

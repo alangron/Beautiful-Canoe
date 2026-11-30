@@ -2,12 +2,14 @@
 
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
 import { cityByKey } from "@/lib/cities";
+import { issueLinkEmail, sendEmail, siteUrl } from "@/lib/email";
 import { userExists } from "@/lib/lastfm";
 
 const SignUp = z.object({
@@ -53,7 +55,29 @@ export async function signUp(form: FormData) {
     .returning({ id: schema.readers.id });
 
   await importReaderArtists(db, liveSources, reader.id, d.lastfmUser);
-  // Fill in tags, headlines and gigs for the new artists after the response is sent.
-  after(() => runDaily(db).catch((e) => console.error("signup job failed", e)));
+  const link = `${siteUrl((await headers()).get("host"))}/issue/${token}`;
+  after(async () => {
+    const mail = issueLinkEmail(link, true);
+    await sendEmail(email, mail.subject, mail.html, mail.text).catch((e) => console.error("welcome email failed", e));
+    // Fill in tags, headlines and gigs for the new artists after the response is sent.
+    await runDaily(db).catch((e) => console.error("signup job failed", e));
+  });
   redirect(`/issue/${token}?new=1`);
+}
+
+/** Emails a reader their issue link. Always gives the same answer, whether or not the email is signed up. */
+export async function resendLink(form: FormData) {
+  const parsed = z.email().max(200).safeParse(form.get("email"));
+  if (!parsed.success) redirect("/?error=invalid");
+  const email = parsed.data.toLowerCase();
+  const [reader] = await getDb()
+    .select({ token: schema.readers.token })
+    .from(schema.readers)
+    .where(eq(schema.readers.email, email));
+  if (reader) {
+    const link = `${siteUrl((await headers()).get("host"))}/issue/${reader.token}`;
+    const mail = issueLinkEmail(link, false);
+    await sendEmail(email, mail.subject, mail.html, mail.text).catch((e) => console.error("link email failed", e));
+  }
+  redirect("/?sent=1");
 }

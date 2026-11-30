@@ -1,11 +1,12 @@
 import { Suspense } from "react";
 import { CITIES } from "@/lib/cities";
-import { signUp } from "./actions";
+import { emailConfigured } from "@/lib/email";
+import { resendLink, signUp } from "./actions";
 
 const ERRORS: Record<string, string> = {
   invalid: "Please check the form: a valid email, a Last.fm username and a home city are needed.",
   lastfm: "We couldn't find that Last.fm user. Check the spelling, and that your profile is public.",
-  exists: "That email already has an issue. Emailed issues are coming soon, with your link in each one.",
+  exists: "That email already has an issue.",
 };
 
 function CitySelect({ name, required }: { name: string; required?: boolean }) {
@@ -22,9 +23,22 @@ function CitySelect({ name, required }: { name: string; required?: boolean }) {
 }
 
 async function ErrorNote({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
-  const { error } = await searchParams;
+  const { error, sent } = await searchParams;
+  if (sent === "1") {
+    return <p className="notice">If that email has an issue, we&apos;ve sent its link. Check your inbox, and your spam folder.</p>;
+  }
   const message = typeof error === "string" ? ERRORS[error] : undefined;
-  return message ? <p className="error">{message}</p> : null;
+  if (!message) return null;
+  if (error !== "exists") return <p className="error">{message}</p>;
+  return emailConfigured() ? (
+    <form action={resendLink} className="error resend">
+      <span>{message} Lost the link? We can email it to you.</span>
+      <input type="email" name="email" required autoComplete="email" aria-label="Email" placeholder="Your email" />
+      <button type="submit">Email me my link</button>
+    </form>
+  ) : (
+    <p className="error">{message} Use the link you were given when you signed up.</p>
+  );
 }
 
 export default function Home({ searchParams }: PageProps<"/">) {
