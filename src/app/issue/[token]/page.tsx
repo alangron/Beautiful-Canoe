@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getDb } from "@/db";
 import { SECTION_TITLES, type Section } from "@/lib/genre";
@@ -86,6 +87,7 @@ export default function IssuePage(props: PageProps<"/issue/[token]">) {
 }
 
 async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]">) {
+  await connection();
   const { token } = await params;
   const { new: isNew } = await searchParams;
   const issue = await loadIssue(getDb(), token);
