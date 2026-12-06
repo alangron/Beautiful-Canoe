@@ -5,6 +5,10 @@
  *
  *   [{"host":"ticketmaster.co.uk","template":"https://example.prf.hn/click/camref:ABC/destination:{url}"}]
  *
+ * Use `{raw}` instead for the unencoded URL, e.g. to add a tracking parameter:
+ *
+ *   [{"host":"skiddle.com","template":"{raw}?sktag=12345"}]
+ *
  * The real templates come from each programme (Impact, Awin, Skiddle) once
  * you are approved. With no rules, plain links are used.
  */
@@ -35,7 +39,13 @@ export function ticketLink(url: string | null | undefined, rules: AffiliateRule[
   }
   if (BLOCKED.some((b) => host.includes(b))) return null;
   const rule = rules.find((r) => host === r.host || host.endsWith(`.${r.host}`));
-  return rule ? rule.template.replace("{url}", encodeURIComponent(url)) : url;
+  if (!rule) return url;
+  if (rule.template.includes("{raw}")) {
+    // Joins a tracking parameter with & when the URL already has a query string.
+    const [before, after] = rule.template.split("{raw}");
+    return before + url + (after.startsWith("?") && url.includes("?") ? `&${after.slice(1)}` : after);
+  }
+  return rule.template.replace("{url}", encodeURIComponent(url));
 }
 
 export function affiliateRules(): AffiliateRule[] {
