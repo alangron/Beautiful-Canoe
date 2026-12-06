@@ -2,7 +2,9 @@ import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
+import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
+import { type City, cityByKey } from "@/lib/cities";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
 import { type Acclaim, albumAcclaim } from "@/lib/acclaim";
 import {
@@ -28,6 +30,8 @@ export type Sources = {
   tags: (name: string) => Promise<string[]>;
   feeds: () => Promise<FeedItem[]>;
   gigs: (name: string) => Promise<FoundGig[]>;
+  /** Gigs in one city between two dates for any of the given artists (key → name). Optional: city-wide sources. */
+  cityGigs?: (city: City, from: string, to: string, followed: Map<string, string>) => Promise<FoundGig[]>;
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
@@ -44,6 +48,7 @@ export const liveSources: Sources = {
     const [bit, tm] = await Promise.allSettled([bandsintownGigs(name), ticketmasterGigs(name)]);
     return [...(bit.status === "fulfilled" ? bit.value : []), ...(tm.status === "fulfilled" ? tm.value : [])];
   },
+  cityGigs: async (city, from, to, followed) => matchSkiddle(await skiddleCityEvents(city, from, to), followed),
   topAlbums: (user) => userTopAlbums(user),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
@@ -89,8 +94,23 @@ export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArt
  * 5. For Gaps: list each artist's main albums and look up their reviews on Wikipedia.
  */
 export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_LIMITS) {
-  const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, gigs: 0, albumsChecked: 0, errors: [] as string[] };
+  const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, cities: 0, gigs: 0, albumsChecked: 0, errors: [] as string[] };
   const weekAgo = new Date(now.getTime() - 7 * DAY);
+  const saveGig = (g: FoundGig, seenAt: Date, firstSeenAt: Date = seenAt) =>
+    db
+      .insert(gigs)
+      .values({ ...g, id: gigId(g), firstSeenAt, seenAt })
+      .onConflictDoUpdate({
+        target: gigs.id,
+        set: {
+          venue: g.venue,
+          lineup: g.lineup,
+          ticketUrl: sql`coalesce(${gigs.ticketUrl}, excluded.ticket_url)`,
+          soldOut: g.soldOut,
+          seenAt,
+          checks: sql`${gigs.checks} + 1`,
+        },
+      });
 
   const stale = await db
     .select({ id: readers.id, user: readers.lastfmUser })
@@ -153,20 +173,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     try {
       const found = dedupe(await src.gigs(a.name));
       for (const g of found) {
-        await db
-          .insert(gigs)
-          .values({ ...g, id: gigId(g), firstSeenAt: now, seenAt: now })
-          .onConflictDoUpdate({
-            target: gigs.id,
-            set: {
-              venue: g.venue,
-              lineup: g.lineup,
-              ticketUrl: sql`coalesce(${gigs.ticketUrl}, excluded.ticket_url)`,
-              soldOut: g.soldOut,
-              seenAt: now,
-              checks: sql`${gigs.checks} + 1`,
-            },
-          });
+        await saveGig(g, now);
         report.gigs++;
       }
       await db
@@ -176,6 +183,43 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       report.gigArtists++;
     } catch (e) {
       report.errors.push(`gigs ${a.name}: ${(e as Error).message}`);
+    }
+  }
+
+  // City-wide sources (Skiddle): one search per reader city, matched to every followed artist.
+  if (src.cityGigs) {
+    const cityRows = await db.select({ a: readers.homeCity, b: readers.city2, c: readers.city3 }).from(readers);
+    const cityKeys = [...new Set(cityRows.flatMap((r) => [r.a, r.b, r.c]).filter((k): k is string => !!k))];
+    const names = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, followed));
+    const byKey = new Map(names.map((a) => [a.key, a.name]));
+    const from = now.toISOString().slice(0, 10);
+    const to = new Date(now.getTime() + 365 * DAY).toISOString().slice(0, 10);
+    for (const key of cityKeys) {
+      const city = cityByKey(key);
+      if (!city) continue;
+      try {
+        const found = dedupe(await src.cityGigs(city, from, to, byKey));
+        if (!found.length) continue;
+        // On a city's first search everything already on sale is old news, not "just announced".
+        const [seen] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(gigs)
+          .where(
+            and(
+              eq(gigs.source, "skiddle"),
+              sql`${gigs.lat} between ${city.lat - 0.4} and ${city.lat + 0.4}`,
+              sql`${gigs.lon} between ${city.lon - 0.7} and ${city.lon + 0.7}`,
+            ),
+          );
+        const firstSeen = seen.n > 0 ? now : new Date(0);
+        for (const g of found) {
+          await saveGig(g, now, firstSeen);
+          report.gigs++;
+        }
+        report.cities++;
+      } catch (e) {
+        report.errors.push(`city gigs ${key}: ${(e as Error).message}`);
+      }
     }
   }
 
