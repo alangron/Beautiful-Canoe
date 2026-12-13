@@ -18,7 +18,42 @@ export type IssueArtist = {
   tagsAt?: Date | null;
   gigsAt?: Date | null;
 };
-export type IssueArticle = { url: string; title: string; source: string; publishedAt: Date; artistKeys: string[] };
+export type IssueArticle = {
+  url: string;
+  title: string;
+  source: string;
+  publishedAt: Date;
+  artistKeys: string[];
+  kind?: string;
+};
+export type IssueRelease = {
+  artistKey: string;
+  title: string;
+  type: string;
+  date: string;
+  scores: { source: string; text: string; url: string | null }[];
+  wikiUrl: string | null;
+};
+export type ReleaseRow = {
+  artist: string;
+  title: string;
+  type: string;
+  date: string;
+  scores: { source: string; text: string; url: string | null }[];
+  wikiUrl: string | null;
+  deezerUrl: string;
+};
+/** An act playing the reader's home city soon with a critically acclaimed album, whatever the reader's plays. */
+export type Pick = {
+  artist: string;
+  date: string;
+  venue: string;
+  link: string | null;
+  soldOut: boolean;
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string };
+  albumPlays: number;
+  follows: boolean;
+};
 export type IssueGig = {
   id: string;
   artistKey: string;
@@ -76,6 +111,14 @@ export type Issue = {
   justAnnounced: GigRow[];
   comingUp: GigRow[];
   gaps: Gap[];
+  /** Albums and EPs out in the past fortnight, with their reviews so far. */
+  outNow: ReleaseRow[];
+  /** Exact-dated albums and EPs due in the next RADAR_DAYS days. */
+  radar: ReleaseRow[];
+  /** Live sessions, videos and video reviews from the past WATCH_DAYS days. */
+  watch: Headline[];
+  /** Acclaimed acts playing the home city in the next PICKS_DAYS days. */
+  picks: Pick[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
   progress: { checked: number; total: number };
 };
@@ -88,6 +131,11 @@ export const GIG_HORIZON_DAYS = 365;
 export const GAP_TOP_ARTISTS = 40;
 export const GAP_MIN_TOP_PLAYS = 30;
 export const GAPS_PER_ISSUE = 5;
+export const RADAR_DAYS = 56;
+export const OUT_NOW_DAYS = 14;
+export const WATCH_DAYS = 14;
+export const PICKS_DAYS = 84;
+export const PICKS_PER_ISSUE = 8;
 
 export function deezerSearch(artist: string, album: string): string {
   return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`)}/album`;
@@ -154,6 +202,10 @@ export function buildIssue(input: {
   gigs: IssueGig[];
   readerAlbums?: IssueReaderAlbum[];
   albums?: IssueAlbum[];
+  releases?: IssueRelease[];
+  /** Gigs near the home city by any act (for picks), and those acts' artist rows. */
+  homeGigs?: IssueGig[];
+  pickArtists?: IssueArtist[];
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -178,7 +230,17 @@ export function buildIssue(input: {
   const covered = new Set<string>();
   const newsSince = now.getTime() - NEWS_DAYS * DAY;
   const all: Headline[] = [];
+  const watchSince = now.getTime() - WATCH_DAYS * DAY;
+  const watch: Headline[] = [];
   for (const art of input.articles) {
+    if (art.kind === "video") {
+      if (art.publishedAt.getTime() < watchSince || art.publishedAt.getTime() > now.getTime()) continue;
+      const keys = art.artistKeys.filter(mine).sort((a, b) => weight.get(b)! - weight.get(a)!);
+      if (!keys.length) continue;
+      watch.push({ artistKeys: keys, artists: keys.map(nameOf), title: art.title, url: art.url, source: art.source, date: art.publishedAt });
+      keys.forEach((k) => covered.add(k));
+      continue;
+    }
     if (art.publishedAt.getTime() < newsSince || art.publishedAt.getTime() > now.getTime()) continue;
     if (reader.hideKids && isXmasHeadline(art.title)) continue;
     const keys = art.artistKeys.filter(mine).sort((a, b) => weight.get(b)! - weight.get(a)!);
@@ -232,8 +294,64 @@ export function buildIssue(input: {
     (isNew ? justAnnounced : comingUp).push(row);
   }
 
+  watch.sort((a, b) => b.date.getTime() - a.date.getTime());
+
+  // Release radar and out-now albums by the reader's artists.
+  const radarUntil = new Date(now.getTime() + RADAR_DAYS * DAY).toISOString().slice(0, 10);
+  const outSince = new Date(now.getTime() - OUT_NOW_DAYS * DAY).toISOString().slice(0, 10);
+  const releaseRow = (r: IssueRelease): ReleaseRow => ({
+    artist: nameOf(r.artistKey),
+    title: r.title,
+    type: r.type,
+    date: r.date,
+    scores: r.scores,
+    wikiUrl: r.wikiUrl,
+    deezerUrl: deezerSearch(nameOf(r.artistKey), r.title),
+  });
+  const myReleases = (input.releases ?? []).filter((r) => mine(r.artistKey));
+  const radarRows = myReleases.filter((r) => r.date > today && r.date <= radarUntil).sort((a, b) => a.date.localeCompare(b.date));
+  const outRows = myReleases.filter((r) => r.date >= outSince && r.date <= today).sort((a, b) => b.date.localeCompare(a.date));
+  [...radarRows, ...outRows].forEach((r) => covered.add(r.artistKey));
+  const radar = radarRows.map(releaseRow);
+  const outNow = outRows.map(releaseRow);
+
+  // Hometown picks: any act with an acclaimed album playing the home city soon.
+  const home = cities.find((c) => c.key === reader.homeCity);
+  const picks: Pick[] = [];
+  if (home) {
+    const pickArtists = new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a]));
+    const albumPlays = new Map((input.readerAlbums ?? []).map((r) => [r.albumKey, r.plays]));
+    const picksUntil = new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10);
+    const seen = new Set<string>();
+    for (const g of [...(input.homeGigs ?? [])].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (g.date < today || g.date > picksUntil || seen.has(g.artistKey) || !matchCity(g, [home])) continue;
+      const a = pickArtists.get(g.artistKey);
+      if (!a || (reader.hideKids && isKidsOrXmas(a.name, a.tags))) continue;
+      const best = (input.albums ?? [])
+        .filter((al) => al.artistKey === g.artistKey && al.acclaimed && al.studio !== false)
+        .sort((x, y) => y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0))[0];
+      if (!best) continue;
+      seen.add(g.artistKey);
+      picks.push({
+        artist: a.name,
+        date: g.date,
+        venue: g.venue,
+        link: ticketLink(g.ticketUrl, rules),
+        soldOut: g.soldOut,
+        album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, deezerUrl: deezerSearch(a.name, best.title) },
+        albumPlays: albumPlays.get(best.key) ?? 0,
+        follows: weight.has(g.artistKey),
+      });
+      if (picks.length >= PICKS_PER_ISSUE) break;
+    }
+  }
+
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
   return {
+    outNow,
+    radar,
+    watch,
+    picks,
     number,
     weekOf,
     cities,

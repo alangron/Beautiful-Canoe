@@ -5,6 +5,7 @@ import { parseBandsintown } from "@/lib/gigs/bandsintown";
 import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { mergeTopArtists } from "@/lib/lastfm";
+import { parseReleaseGroups } from "@/lib/musicbrainz";
 import { makeMatcher } from "@/lib/news";
 import { parseRules, ticketLink } from "@/lib/tickets";
 import { artistKey } from "@/lib/text";
@@ -130,6 +131,19 @@ describe("Skiddle", () => {
       ["geese", "2027-01-01", ["Support Act"]],
       ["armand hammer", "2027-01-02", []],
     ]);
+  });
+});
+
+describe("parseReleaseGroups", () => {
+  it("keeps exact-dated albums and EPs credited to the artist", () => {
+    const groups = [
+      { id: "1", title: "New", "primary-type": "Album", "first-release-date": "2027-01-10", "artist-credit": [{ artist: { name: "Geese" } }] },
+      { id: "2", title: "Live", "primary-type": "Album", "secondary-types": ["Live"], "first-release-date": "2027-01-10", "artist-credit": [{ artist: { name: "Geese" } }] },
+      { id: "3", title: "Vague", "primary-type": "Album", "first-release-date": "2027", "artist-credit": [{ artist: { name: "Geese" } }] },
+      { id: "4", title: "Other", "primary-type": "EP", "first-release-date": "2027-01-11", "artist-credit": [{ artist: { name: "Geese Tribute" } }] },
+      { id: "5", title: "Single", "primary-type": "Single", "first-release-date": "2027-01-12", "artist-credit": [{ artist: { name: "Geese" } }] },
+    ];
+    expect(parseReleaseGroups("Geese", groups, "2026-12-01", "2027-03-01").map((r) => r.id)).toEqual(["1"]);
   });
 });
 

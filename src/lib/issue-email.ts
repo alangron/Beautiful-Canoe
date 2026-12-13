@@ -1,0 +1,154 @@
+import { SECTION_TITLES, type Section } from "./genre";
+import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
+
+type Links = { issueUrl: string; unsubscribeUrl: string; kofiUrl?: string };
+type ScoreList = { source: string; text: string; url: string | null }[];
+
+const esc = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const RED = "#d51007";
+const SANS = "Arial,Helvetica,sans-serif";
+const SERIF = "Georgia,'Times New Roman',serif";
+const day = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const short = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const long = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+function h2(title: string) {
+  return `<h2 style="font-family:Impact,'Anton',${SANS};font-size:26px;font-weight:normal;letter-spacing:.5px;margin:28px 0 8px;border-top:4px solid #111;padding-top:10px">${esc(title)}</h2>`;
+}
+function intro(text: string) {
+  return `<p style="font-family:${SANS};font-size:13px;color:#666;margin:0 0 10px">${esc(text)}</p>`;
+}
+function who(text: string) {
+  return `<div style="font-family:${SANS};font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:${RED}">${esc(text)}</div>`;
+}
+function link(href: string, text: string, style = "color:#111") {
+  return `<a href="${esc(href)}" style="${style}">${esc(text)}</a>`;
+}
+function scores(list: ScoreList, wikiUrl: string | null) {
+  const parts = list.map((s) => (s.url ? link(s.url, `${s.source} ${s.text}`) : esc(`${s.source} ${s.text}`)));
+  if (wikiUrl) parts.push(link(`${wikiUrl}#Critical_reception`, "Reviews on Wikipedia"));
+  return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${parts.join(" · ")}</div>` : "";
+}
+function deezer(href: string) {
+  return `<div style="font-family:${SANS};font-size:13px;font-weight:bold;margin:4px 0">${link(href, "Listen on Deezer ↗")}</div>`;
+}
+function item(inner: string) {
+  return `<div style="padding:10px 0;border-bottom:1px solid #ddd">${inner}</div>`;
+}
+function headline(h: Headline) {
+  return item(
+    `${who(`${h.artists.join(" · ")} · ${short(h.date)}`)}<div style="font-family:${SERIF};font-size:18px;line-height:1.3;margin:2px 0">${link(h.url, h.title, "color:#111;text-decoration:none")}</div><div style="font-family:${SANS};font-size:12px;color:#666">${esc(h.source)}</div>`,
+  );
+}
+function release(r: ReleaseRow, withReviews: boolean) {
+  const reviews = withReviews
+    ? scores(r.scores, r.wikiUrl) || `<div style="font-family:${SANS};font-size:13px;color:#666">No review scores found yet.</div>`
+    : "";
+  return item(
+    `${who(`${r.artist} · ${day(r.date)}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}${r.type === "EP" ? " (EP)" : ""}</div>${reviews}${deezer(r.deezerUrl)}`,
+  );
+}
+function gigTable(rows: GigRow[]) {
+  const tr = rows
+    .map(
+      (r) =>
+        `<tr><td style="padding:6px 8px 6px 0;white-space:nowrap;vertical-align:top;width:90px">${esc(day(r.date))}</td><td style="padding:6px 8px;vertical-align:top"><b>${esc(r.artist)}</b><br><span style="color:#666">${esc(`${r.venue}, ${r.city}`)}</span>${r.soldOut ? ` <b style="color:${RED}">SOLD OUT</b>` : ""}</td><td style="padding:6px 0;vertical-align:top;white-space:nowrap">${r.link ? link(r.link, "Tickets") : ""}</td></tr>`,
+    )
+    .join("");
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-family:${SANS};font-size:14px;border-collapse:collapse">${tr}</table>`;
+}
+
+/** The weekly issue as an email: the same sections as the web page, linking to the full issue. */
+export function renderIssueEmail(issue: Issue, links: Links): { subject: string; html: string; text: string } {
+  const subject = `Beautiful Canoe #${issue.number}: ${issue.lead ? issue.lead.title : "your week in music"}`;
+  const body: string[] = [];
+  const text: string[] = [`BEAUTIFUL/CANOE · Issue ${issue.number} · Week of ${long(issue.weekOf)}`, ""];
+
+  if (issue.lead) {
+    body.push(
+      `${who(issue.lead.artists[0])}<h1 style="font-family:Impact,'Anton',${SANS};font-size:34px;line-height:1.05;font-weight:normal;margin:4px 0 6px">${link(issue.lead.url, issue.lead.title, "color:#111;text-decoration:none")}</h1><div style="font-family:${SANS};font-size:13px;color:#666">${esc(issue.lead.source)} · ${short(issue.lead.date)}</div>`,
+    );
+    text.push(`${issue.lead.title} (${issue.lead.source}) ${issue.lead.url}`, "");
+  }
+  if (issue.covered.length) {
+    body.push(
+      `<p style="font-family:${SANS};font-size:13px;margin:14px 0 0"><b>In this issue:</b> ${esc(issue.covered.join(" · "))}</p>`,
+    );
+  }
+
+  for (const s of Object.keys(SECTION_TITLES) as Section[]) {
+    if (!issue.sections[s].length) continue;
+    body.push(h2(SECTION_TITLES[s]), ...issue.sections[s].map(headline));
+    text.push(SECTION_TITLES[s].toUpperCase(), ...issue.sections[s].map((h) => `- ${h.artists.join(", ")}: ${h.title} (${h.source}) ${h.url}`), "");
+  }
+  if (issue.outNow.length) {
+    body.push(h2("Out now"), intro("New albums and EPs from the past fortnight, with their reviews so far."), ...issue.outNow.map((r) => release(r, true)));
+    text.push("OUT NOW", ...issue.outNow.map((r) => `- ${r.artist}: ${r.title} (${r.date}) ${r.deezerUrl}`), "");
+  }
+  if (issue.gaps.length) {
+    body.push(
+      h2("Gaps in your collection"),
+      intro("Well-reviewed albums by artists you play a lot, that you've barely played."),
+      ...issue.gaps.map((g) =>
+        item(
+          `${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, g.wikiUrl)}${deezer(g.deezerUrl)}`,
+        ),
+      ),
+    );
+    text.push("GAPS IN YOUR COLLECTION", ...issue.gaps.map((g) => `- ${g.artist}: ${g.title} (${g.plays} plays) ${g.deezerUrl}`), "");
+  }
+  if (issue.radar.length) {
+    body.push(h2("Release radar"), intro("Release dates in the next eight weeks."), ...issue.radar.map((r) => release(r, false)));
+    text.push("RELEASE RADAR", ...issue.radar.map((r) => `- ${r.date} ${r.artist}: ${r.title}`), "");
+  }
+  if (issue.watch.length) {
+    body.push(h2("Watch"), ...issue.watch.map(headline));
+    text.push("WATCH", ...issue.watch.map((h) => `- ${h.title} (${h.source}) ${h.url}`), "");
+  }
+
+  const cities = issue.cities.map((c) => c.name).join(", ");
+  body.push(h2("Gigs"));
+  text.push(`GIGS (${cities})`);
+  if (issue.justAnnounced.length) {
+    body.push(intro("Just announced"), gigTable(issue.justAnnounced));
+    text.push("Just announced:", ...issue.justAnnounced.map((g) => `- ${g.date} ${g.artist}, ${g.venue}, ${g.city} ${g.link ?? ""}`));
+  }
+  const coming = issue.comingUp.slice(0, 10);
+  if (coming.length) {
+    body.push(intro("Coming up"), gigTable(coming));
+    if (issue.comingUp.length > coming.length) {
+      body.push(`<p style="font-family:${SANS};font-size:13px">${link(`${links.issueUrl}#gigs`, `See all ${issue.comingUp.length} gigs →`)}</p>`);
+    }
+    text.push("Coming up:", ...coming.map((g) => `- ${g.date} ${g.artist}, ${g.venue}, ${g.city} ${g.link ?? ""}`));
+  }
+  if (!issue.justAnnounced.length && !coming.length) {
+    body.push(intro(`No gigs found for your artists in ${cities} yet.`));
+  }
+  if (issue.picks.length) {
+    const home = issue.cities[0]?.name ?? "Home";
+    body.push(
+      intro(`${home} picks: acts with an acclaimed album, playing soon`),
+      ...issue.picks.map((p) =>
+        item(
+          `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl)}${deezer(p.album.deezerUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
+        ),
+      ),
+    );
+    text.push(`${home} picks:`, ...issue.picks.map((p) => `- ${p.date} ${p.artist} (${p.album.title}) ${p.link ?? ""}`));
+  }
+  text.push("", `Full issue: ${links.issueUrl}`, `Unsubscribe: ${links.unsubscribeUrl}`);
+
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f3f0"><div style="max-width:620px;margin:0 auto;background:#fff;padding:24px 22px;color:#111">
+<div style="font-family:Impact,'Anton',${SANS};font-size:44px;line-height:1;letter-spacing:1px">BEAUTIFUL<span style="color:${RED}">/</span>CANOE</div>
+<div style="font-family:${SANS};font-size:13px;font-weight:bold;border-bottom:6px solid #111;padding:6px 0 10px;margin-bottom:16px">Issue ${issue.number} · Week of ${esc(long(issue.weekOf))} · ${link(links.issueUrl, "Read on the web")}</div>
+${body.join("\n")}
+<div style="margin-top:28px;border-top:4px solid #111;padding-top:12px;font-family:${SANS};font-size:12px;color:#666;line-height:1.6">
+<p style="margin:0 0 6px">${link(links.issueUrl, "Read the full issue on the web", "color:#111;font-weight:bold")}</p>
+${links.kofiUrl ? `<p style="margin:0 0 6px">Beautiful Canoe is free and ad-free. ${link(links.kofiUrl, "Buy me a beer")} to help keep it afloat.</p>` : ""}
+<p style="margin:0 0 6px">Some ticket links earn a small commission. Data from Last.fm, Skiddle, MusicBrainz and Wikipedia (CC BY-SA).</p>
+<p style="margin:0">You get this because you signed up at Beautiful Canoe. ${link(links.unsubscribeUrl, "Unsubscribe", "color:#666")}</p>
+</div></div></body></html>`;
+  return { subject, html, text: text.join("\n") };
+}

@@ -14,6 +14,22 @@ export async function sendEmail(to: string, subject: string, html: string, text:
   return res.ok;
 }
 
+export type OutgoingEmail = { to: string; subject: string; html: string; text: string; headers?: Record<string, string> };
+
+/** Sends up to 100 emails in one Resend batch call. Returns false (and logs) on failure. */
+export async function sendBatch(messages: OutgoingEmail[]): Promise<boolean> {
+  if (!emailConfigured() || !messages.length) return false;
+  const res = await fetch("https://api.resend.com/emails/batch", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify(
+      messages.map((m) => ({ from: process.env.EMAIL_FROM, to: [m.to], subject: m.subject, html: m.html, text: m.text, headers: m.headers })),
+    ),
+  });
+  if (!res.ok) console.error("batch email failed", res.status, await res.text().catch(() => ""));
+  return res.ok;
+}
+
 /** The site's public address, for links in emails. */
 export function siteUrl(fallbackHost?: string | null): string {
   const env = process.env.SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);

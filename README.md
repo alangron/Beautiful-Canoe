@@ -2,7 +2,7 @@
 
 A free, personalised weekly music magazine built from your Last.fm listening. Readers enter a Last.fm username, a home city and up to two more cities, and get their own issue: original headlines about the artists they play (linked to the real articles), acclaimed albums by those artists that they've barely played ("Gaps in your collection"), and those artists' gigs in their cities.
 
-This is Phase 1 of the plan: a working prototype with sign-up, the shared daily job and the issue page. Email delivery, Release radar and the Ko-fi/referral setup come in later phases.
+Each issue has the same sections as the personal edition: headlines by genre, Out now (new releases with their review scores), Gaps in your collection, Release radar, Watch (live sessions and video reviews), Gigs, and hometown picks (acts with an acclaimed album playing your home city, whatever your plays). It is emailed every Saturday. Not carried over: the "Your tickets" box (needs the reader's inbox) and AI-written summaries and notes (would need a paid AI API).
 
 ## How it works
 
@@ -13,6 +13,8 @@ This is Phase 1 of the plan: a working prototype with sign-up, the shared daily 
   3. Reads the outlets' RSS feeds (`src/lib/news.ts`) and keeps headlines naming any followed artist.
   4. Looks up gigs: searches Skiddle (UK) for live music near each reader city and matches the billed acts to followed artists; also Bandsintown and Ticketmaster per artist where a partner key is set. A city's first Skiddle search counts as old news, so only later finds show as "Just announced".
   5. For Gaps: lists each followed artist's main albums (Last.fm) and reads each album's Wikipedia page for its ratings box (Metacritic and critics' scores, with links to the reviews). Done once per album and shared by every reader.
+- **Second daily job** (`runExtra`, `/api/cron?part=extra`): Release radar from MusicBrainz (each followed artist once a week, albums and EPs from 30 days ago to 10 weeks ahead, one request a second), then the reviews of releases out in the past three weeks (Wikipedia ratings box, every two days).
+- **Weekly email** (`src/jobs/email.ts`, `/api/weekly-email`, Saturday 07:00 and 10:00 UTC): renders each subscribed reader's issue (`src/lib/issue-email.ts`) and sends it through Resend in batches of 100. Once a week per reader; readers whose first issue is still being built wait. One-click unsubscribe (`List-Unsubscribe`) and `/unsubscribe/<token>`.
 - **Issue page** (`src/app/issue/[token]/page.tsx`, built by `src/lib/issue.ts`): filters the shared data down to one reader. Headlines from the past 10 days, gigs within 35 km of the reader's cities for the next 12 months, split into "Just announced" (found in the past fortnight, after the first lookup) and "Coming up".
 - **Gaps** (`src/lib/acclaim.ts`, `findGaps` in `src/lib/issue.ts`): an album is "well reviewed" at Metacritic 75+, Pitchfork 7.5+, Sputnikmusic 4.0+ or AOTY 75+. A gap is a studio album with under 15 plays, or under 10% of the reader's favourite album by that artist, among their top 40 artists. Five per issue, one per artist, rotating weekly.
 - **Ticket links** (`src/lib/tickets.ts`): referral templates from `AFFILIATE_RULES` wrap matching ticket URLs; resale sites are never linked.

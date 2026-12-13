@@ -23,6 +23,9 @@ export const readers = pgTable("readers", {
   token: text("token").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   artistsImportedAt: timestamp("artists_imported_at", { withTimezone: true }),
+  /** Gets the issue by email every Saturday. Off after unsubscribing. */
+  weeklyEmail: boolean("weekly_email").notNull().default(true),
+  lastEmailedAt: timestamp("last_emailed_at", { withTimezone: true }),
 });
 
 /** A reader's merged Last.fm top artists, with a weight (higher = listens more). */
@@ -80,7 +83,25 @@ export const artists = pgTable("artists", {
   /** First time gigs were looked up; gigs seen on that first look are not "just announced". */
   gigsFirstAt: timestamp("gigs_first_at", { withTimezone: true }),
   albumsAt: timestamp("albums_at", { withTimezone: true }),
+  /** When MusicBrainz was last asked for this artist's recent and upcoming releases. */
+  releasesAt: timestamp("releases_at", { withTimezone: true }),
 });
+
+/** An album or EP out recently or due soon (MusicBrainz release group), with its early reviews. */
+export const releases = pgTable(
+  "releases",
+  {
+    id: text("id").primaryKey(), // MusicBrainz release-group id
+    artistKey: text("artist_key").notNull(),
+    title: text("title").notNull(),
+    type: text("type").notNull(), // Album | EP
+    date: text("date").notNull(), // YYYY-MM-DD
+    scores: jsonb("scores").$type<{ source: string; text: string; url: string | null }[]>().notNull().default([]),
+    wikiUrl: text("wiki_url"),
+    reviewsAt: timestamp("reviews_at", { withTimezone: true }),
+  },
+  (t) => [index("releases_artist_idx").on(t.artistKey), index("releases_date_idx").on(t.date)],
+);
 
 /** A headline from an outlet's RSS feed that mentions at least one known artist. */
 export const articles = pgTable(
@@ -91,6 +112,8 @@ export const articles = pgTable(
     source: text("source").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
     artistKeys: jsonb("artist_keys").$type<string[]>().notNull(),
+    /** "news" from outlets' feeds, or "video" from session and review channels. */
+    kind: text("kind").notNull().default("news"),
   },
   (t) => [index("articles_published_idx").on(t.publishedAt)],
 );

@@ -10,6 +10,8 @@ export type FoundGig = {
   ticketUrl: string | null;
   soldOut: boolean;
   source: "bandsintown" | "ticketmaster" | "skiddle";
+  /** The act's name as billed, when the artist may be new to us (hometown picks). */
+  artistName?: string;
 };
 
 export function gigId(g: Pick<FoundGig, "artistKey" | "date" | "city">): string {
