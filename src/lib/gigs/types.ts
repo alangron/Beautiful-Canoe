@@ -9,7 +9,7 @@ export type FoundGig = {
   lineup: string[];
   ticketUrl: string | null;
   soldOut: boolean;
-  source: "bandsintown" | "ticketmaster";
+  source: "bandsintown" | "ticketmaster" | "skiddle";
 };
 
 export function gigId(g: Pick<FoundGig, "artistKey" | "date" | "city">): string {

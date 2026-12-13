@@ -6,6 +6,7 @@ import * as schema from "@/db/schema";
 import { type AnyDb, importReaderArtists, runDaily, type Sources } from "@/jobs/weekly";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
+import { matchSkiddle, type SkiddleEvent } from "@/lib/gigs/skiddle";
 
 const NOW = new Date("2026-12-05T08:00:00Z"); // a Saturday
 
@@ -146,6 +147,26 @@ describe("daily job and issue", () => {
     await runDaily(db, fake, NOW);
     const after = (await loadIssue(db, "tok", NOW))!;
     expect(after.progress.checked).toBe(after.progress.total);
+  });
+
+  it("adds city-wide Skiddle gigs, treating the first search as old news", async () => {
+    await addReader();
+    const events: SkiddleEvent[] = [
+      { eventname: "Converge", date: "2027-04-01", link: "https://www.skiddle.com/e/1", venue: { name: "Corporation", town: "Sheffield", latitude: "53.38", longitude: "-1.47" }, artists: [{ name: "Converge" }] },
+      { eventname: "Someone Else", date: "2027-04-02", venue: { name: "Leadmill", town: "Sheffield", latitude: "53.37", longitude: "-1.46" }, artists: [{ name: "Someone Else" }] },
+    ];
+    const withCity: Sources = { ...fake, cityGigs: async (_c, _f, _t, followed) => matchSkiddle(events, followed) };
+    await runDaily(db, withCity, NOW);
+    let issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.comingUp.map((g) => g.artist)).toContain("Converge");
+    expect(issue.comingUp.map((g) => g.venue)).not.toContain("Leadmill 2027-04-02");
+    expect(issue.justAnnounced).toEqual([]);
+
+    events.push({ eventname: "Armand Hammer - UK Tour", date: "2027-05-01", link: "https://www.skiddle.com/e/2", venue: { name: "Hope Works", town: "Sheffield", latitude: "53.37", longitude: "-1.46" } });
+    const later = new Date("2026-12-09T08:00:00Z");
+    await runDaily(db, withCity, later);
+    issue = (await loadIssue(db, "tok", later))!;
+    expect(issue.justAnnounced.map((g) => g.artist)).toEqual(["Armand Hammer"]);
   });
 
   it("returns null for an unknown token", async () => {

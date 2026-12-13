@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cityByKey, matchCity } from "@/lib/cities";
 import { isKidsOrXmas, sectionFor } from "@/lib/genre";
 import { parseBandsintown } from "@/lib/gigs/bandsintown";
+import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { mergeTopArtists } from "@/lib/lastfm";
 import { makeMatcher } from "@/lib/news";
@@ -78,6 +79,12 @@ describe("ticketLink", () => {
     expect(ticketLink("https://www.viagogo.co.uk/x", rules)).toBeNull();
     expect(ticketLink("not a url", rules)).toBeNull();
   });
+  it("can append a tracking parameter to the raw URL", () => {
+    const rules = parseRules('[{"host":"skiddle.com","template":"{raw}?sktag=42"}]');
+    expect(ticketLink("https://www.skiddle.com/whats-on/x/", rules)).toBe("https://www.skiddle.com/whats-on/x/?sktag=42");
+    expect(ticketLink("https://www.skiddle.com/e?id=1", rules)).toBe("https://www.skiddle.com/e?id=1&sktag=42");
+  });
+
   it("ignores bad config", () => {
     expect(parseRules("{oops")).toEqual([]);
   });
@@ -103,6 +110,26 @@ describe("gig parsers", () => {
       { url: "https://tm/3", dates: { start: { localDate: "2027-03-03" }, status: { code: "cancelled" } }, _embedded: { venues: [venue], attractions: [{ name: "Geese" }] } },
     ]);
     expect(gigs.map((g) => g.ticketUrl)).toEqual(["https://tm/1"]);
+  });
+});
+
+describe("Skiddle", () => {
+  const followed = new Map([["geese", "Geese"], ["armand hammer", "Armand Hammer"]]);
+  const venue = { name: "Leadmill", town: "Sheffield", latitude: "53.37", longitude: "-1.46" };
+  it("matches billed artists, or the headliner in the event name", () => {
+    const gigs = matchSkiddle(
+      [
+        { eventname: "Geese", date: "2027-01-01", venue, artists: [{ name: "Geese" }, { name: "Support Act" }] },
+        { eventname: "Armand Hammer + guests", date: "2027-01-02", venue },
+        { eventname: "Geese tribute night", date: "2027-01-03", venue },
+        { eventname: "Geese", date: "2027-01-04", venue, cancelled: "1", artists: [{ name: "Geese" }] },
+      ],
+      followed,
+    );
+    expect(gigs.map((g) => [g.artistKey, g.date, g.lineup])).toEqual([
+      ["geese", "2027-01-01", ["Support Act"]],
+      ["armand hammer", "2027-01-02", []],
+    ]);
   });
 });
 
