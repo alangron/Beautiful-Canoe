@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getDb } from "@/db";
-import { SECTION_TITLES, type Section } from "@/lib/genre";
 import type { GigRow, Headline, ReleaseRow } from "@/lib/issue";
 import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
@@ -143,7 +142,8 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
 
   const { checked, total } = issue.progress;
   const building = checked < total;
-  const sections = (Object.keys(SECTION_TITLES) as Section[]).filter((s) => issue.sections[s].length);
+  const sections = issue.sections;
+  const sectionId = (key: string) => `s-${key.replace(/[^a-z0-9]+/gi, "-")}`;
   const kofi = process.env.KOFI_URL;
   const cost = Number(process.env.MONTHLY_COST_GBP ?? 0);
   const covered = Number(process.env.MONTHLY_SUPPORT_GBP ?? 0);
@@ -162,8 +162,8 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
       </header>
       <nav className="nav" aria-label="Sections">
         {sections.map((s) => (
-          <a key={s} href={`#${s}`}>
-            {SECTION_TITLES[s]}
+          <a key={s.key} href={`#${sectionId(s.key)}`}>
+            {s.title}
           </a>
         ))}
         {issue.outNow.length > 0 && <a href="#out-now">Out now</a>}
@@ -198,7 +198,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         </div>
       )}
 
-      <section className="band cover" id="cover">
+      <section className="band cover solo" id="cover">
         <div className="wrap">
           <article>
             {issue.lead ? (
@@ -217,28 +217,15 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
               <h1>{building ? "Your first issue is on its way." : "A quiet week for your artists."}</h1>
             )}
           </article>
-          <aside className="box" aria-label="Artists in this issue">
-            <h3>In this issue</h3>
-            <div className="big">
-              {issue.covered.length}
-              <small>of {issue.covered.length + issue.nothingNew.length} checked</small>
-            </div>
-            <ul className="chips">
-              {issue.covered.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-            {!building && issue.nothingNew.length > 0 && <p className="off">Nothing new: {issue.nothingNew.join(" · ")}</p>}
-          </aside>
         </div>
       </section>
 
       {sections.map((s, i) => (
-        <section key={s} className={`band${i % 2 === 0 ? " alt" : ""}`} id={s}>
+        <section key={s.key} className={`band${i % 2 === 0 ? " alt" : ""}`} id={sectionId(s.key)}>
           <div className="wrap">
-            <h2>{SECTION_TITLES[s]}</h2>
+            <h2>{s.title}</h2>
             <ul className="list">
-              {issue.sections[s].map((h) => (
+              {s.items.map((h) => (
                 <HeadlineItem key={h.url} h={h} />
               ))}
             </ul>
@@ -370,6 +357,30 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
           )}
         </div>
       </section>
+
+      {!building && (
+        <section className="band">
+          <div className="wrap">
+            <details className="artists" id="artists">
+              <summary>
+                This issue covers {issue.covered.length} of the {issue.covered.length + issue.nothingNew.length} artists
+                we checked for you
+              </summary>
+              {issue.covered.length > 0 && (
+                <>
+                  <h3 className="sub">In this issue</h3>
+                  <ul className="chips">
+                    {issue.covered.map((n) => (
+                      <li key={n}>{n}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {issue.nothingNew.length > 0 && <p className="off">Nothing new this week: {issue.nothingNew.join(" · ")}</p>}
+            </details>
+          </div>
+        </section>
+      )}
 
       <footer className="band foot">
         <div className="wrap">

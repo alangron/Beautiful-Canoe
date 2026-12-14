@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cityByKey, matchCity } from "@/lib/cities";
-import { isKidsOrXmas, sectionFor } from "@/lib/genre";
+import { genreFor, isKidsOrXmas, readerSections } from "@/lib/genre";
 import { parseBandsintown } from "@/lib/gigs/bandsintown";
 import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
@@ -52,11 +52,26 @@ describe("makeMatcher", () => {
   });
 });
 
-describe("sectionFor", () => {
-  it("files artists by their top tags", () => {
-    expect(sectionFor(["hip-hop", "rap"])).toBe("hiphop");
-    expect(sectionFor(["metalcore", "hardcore"])).toBe("heavy");
-    expect(sectionFor(["indie rock", "folk"])).toBe("indie");
+describe("genres from listening", () => {
+  it("files artists by their most useful tag, keeping genres outside the usual three", () => {
+    expect(genreFor(["hip-hop", "rap"]).title).toBe("Hip-hop");
+    expect(genreFor(["seen live", "metalcore"]).title).toBe("Heavy");
+    expect(genreFor(["jazz", "spiritual jazz"]).title).toBe("Jazz");
+    expect(genreFor(["indie pop", "pop"]).title).toBe("Indie & rock");
+    expect(genreFor(["british", "soundtrack"]).title).toBe("Soundtrack");
+    expect(genreFor([]).title).toBe("Other");
+  });
+
+  it("gives each reader their top genres by listening, the rest under More", () => {
+    const g = (title: string) => ({ key: title, title });
+    const { sections, keys } = readerSections([
+      { genre: g("Jazz"), weight: 3 },
+      { genre: g("Hip-hop"), weight: 1 },
+      { genre: g("Jazz"), weight: 1 },
+      ...["A", "B", "C", "D", "E", "F"].map((t, i) => ({ genre: g(t), weight: 0.5 - i * 0.01 })),
+    ]);
+    expect(sections.map((s) => s.title)).toEqual(["Jazz", "Hip-hop", "A"]);
+    expect(keys.has("B")).toBe(false);
   });
 });
 

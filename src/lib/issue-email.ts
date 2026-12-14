@@ -1,4 +1,3 @@
-import { SECTION_TITLES, type Section } from "./genre";
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 
 type Links = { issueUrl: string; unsubscribeUrl: string; kofiUrl?: string };
@@ -72,16 +71,10 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     );
     text.push(`${issue.lead.title} (${issue.lead.source}) ${issue.lead.url}`, "");
   }
-  if (issue.covered.length) {
-    body.push(
-      `<p style="font-family:${SANS};font-size:13px;margin:14px 0 0"><b>In this issue:</b> ${esc(issue.covered.join(" · "))}</p>`,
-    );
-  }
 
-  for (const s of Object.keys(SECTION_TITLES) as Section[]) {
-    if (!issue.sections[s].length) continue;
-    body.push(h2(SECTION_TITLES[s]), ...issue.sections[s].map(headline));
-    text.push(SECTION_TITLES[s].toUpperCase(), ...issue.sections[s].map((h) => `- ${h.artists.join(", ")}: ${h.title} (${h.source}) ${h.url}`), "");
+  for (const s of issue.sections) {
+    body.push(h2(s.title), ...s.items.map(headline));
+    text.push(s.title.toUpperCase(), ...s.items.map((h) => `- ${h.artists.join(", ")}: ${h.title} (${h.source}) ${h.url}`), "");
   }
   if (issue.outNow.length) {
     body.push(h2("Out now"), intro("New albums and EPs from the past fortnight, with their reviews so far."), ...issue.outNow.map((r) => release(r, true)));
@@ -138,6 +131,11 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     );
     text.push(`${home} picks:`, ...issue.picks.map((p) => `- ${p.date} ${p.artist} (${p.album.title}) ${p.link ?? ""}`));
   }
+  const checkedCount = issue.covered.length + issue.nothingNew.length;
+  body.push(
+    `<p style="font-family:${SANS};font-size:13px;color:#666;margin:24px 0 0">This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you. ${link(`${links.issueUrl}#artists`, "See which", "color:#666")}</p>`,
+  );
+  text.push("", `This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you.`);
   text.push("", `Full issue: ${links.issueUrl}`, `Unsubscribe: ${links.unsubscribeUrl}`);
 
   const html = `<!doctype html><html><body style="margin:0;background:#f4f3f0"><div style="max-width:620px;margin:0 auto;background:#fff;padding:24px 22px;color:#111">

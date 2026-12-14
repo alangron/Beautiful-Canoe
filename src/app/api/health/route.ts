@@ -42,7 +42,11 @@ async function checkIssue(token: string) {
       number: issue.number,
       covered: issue.covered.length,
       nothingNew: issue.nothingNew.length,
-      sections: Object.fromEntries(Object.entries(issue.sections).map(([k, v]) => [k, v.length])),
+      sections: Object.fromEntries(issue.sections.map((sec) => [sec.title, sec.items.length])),
+      outNow: issue.outNow.length,
+      radar: issue.radar.length,
+      watch: issue.watch.length,
+      picks: issue.picks.length,
       gaps: issue.gaps.length,
       gigs: { justAnnounced: issue.justAnnounced.length, comingUp: issue.comingUp.length },
     });

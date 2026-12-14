@@ -105,9 +105,11 @@ describe("daily job and issue", () => {
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.number).toBe(2);
     expect(issue.lead?.title).toBe("Geese announce UK tour");
-    expect(issue.sections.indie.map((h) => h.title)).toEqual(["Geese announce UK tour"]);
-    expect(issue.sections.hiphop.map((h) => h.title)).toEqual(["Armand Hammer's new album reviewed"]);
-    expect(issue.sections.heavy).toEqual([]); // the Converge story is too old
+    // Sections follow the reader's listening (Geese weighs most); the Converge story is too old, so no Heavy section.
+    expect(issue.sections.map((s) => [s.title, s.items.map((h) => h.title)])).toEqual([
+      ["Indie & rock", ["Geese announce UK tour"]],
+      ["Hip-hop", ["Armand Hammer's new album reviewed"]],
+    ]);
     expect(issue.nothingNew).toEqual(["Converge"]);
     expect(issue.covered).not.toContain("HUNTR/X"); // hidden as kids' music
 
@@ -195,7 +197,7 @@ describe("daily job and issue", () => {
     expect(issue.radar.map((r) => r.title)).toEqual(["Next One"]); // Far Off is beyond eight weeks
     expect(issue.outNow.map((r) => [r.title, r.scores[0]?.text])).toEqual([["New One", "8/10"]]);
     expect(issue.watch.map((h) => h.source)).toEqual(["KEXP"]);
-    expect(issue.sections.indie.map((h) => h.source)).not.toContain("KEXP");
+    expect(issue.sections.flatMap((s) => s.items.map((h) => h.source))).not.toContain("KEXP");
   });
 
   it("picks acts with an acclaimed album playing the home city, followed or not", async () => {
