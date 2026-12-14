@@ -49,27 +49,38 @@ export default function Home({ searchParams }: PageProps<"/">) {
           <div className="logo">
             BEAUTIFUL<span>/</span>CANOE
           </div>
-          <div className="meta">Your personal music magazine, every week</div>
+          <div className="meta">Your personal music magazine, every Saturday</div>
         </div>
       </header>
       <section className="band">
         <div className="wrap narrow">
-          <h1 className="pitch">A music magazine written about the artists you actually listen to.</h1>
-          <p className="src">
-            Connect your Last.fm and every week you get your own issue: the news, reviews and interviews about your
-            artists, the acclaimed albums you&apos;ve missed, and their gigs near you. Free, no ads.
+          <h1 className="pitch">A music magazine made for one reader: you.</h1>
+          <p className="src lede">
+            News, reviews, new albums and gigs for the artists you actually play, built from your Last.fm. When your
+            listening changes, your magazine changes too. A fresh edition in your inbox every Saturday morning. Free, no
+            ads.
           </p>
           <ul className="features">
             <li>
-              <b>The news</b>Original headlines from Pitchfork, Stereogum, The Quietus, Kerrang! and more, linked to
-              the real articles and sorted into hip-hop, heavy and indie.
+              <b>Built from your listening</b>Your most-played artists lead, and your top genres become the sections.
             </li>
             <li>
-              <b>Gaps in your collection</b>Critically acclaimed albums by artists you love that you&apos;ve barely
-              played.
+              <b>Keeps up with you</b>This month&apos;s obsession is in next Saturday&apos;s issue. Artists you&apos;ve
+              moved on from fade out.
             </li>
             <li>
-              <b>Gigs</b>Your artists playing your home city and two more, with ticket links.
+              <b>Every Saturday, by email</b>Your first issue arrives the morning after you sign up.
+            </li>
+          </ul>
+          <ul className="features minor">
+            <li>
+              <b>The news</b>Real headlines from Pitchfork, Stereogum, The Quietus, Kerrang! and more.
+            </li>
+            <li>
+              <b>Gaps in your collection</b>Acclaimed albums by artists you love but have barely played.
+            </li>
+            <li>
+              <b>Gigs</b>Your artists in your home city and two more, plus acclaimed acts coming to town.
             </li>
           </ul>
           <Suspense>
