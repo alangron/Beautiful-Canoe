@@ -49,27 +49,41 @@ export default function Home({ searchParams }: PageProps<"/">) {
           <div className="logo">
             BEAUTIFUL<span>/</span>CANOE
           </div>
-          <div className="meta">Your personal music magazine, every week</div>
+          <div className="meta">Your personal music magazine, every Saturday</div>
         </div>
       </header>
       <section className="band">
         <div className="wrap narrow">
-          <h1 className="pitch">A music magazine written about the artists you actually listen to.</h1>
-          <p className="src">
-            Connect your Last.fm and every week you get your own issue: the news, reviews and interviews about your
-            artists, the acclaimed albums you&apos;ve missed, and their gigs near you. Free, no ads.
+          <h1 className="pitch">A music magazine made for one reader: you.</h1>
+          <p className="src lede">
+            Beautiful Canoe reads your Last.fm listening and writes you your own issue: the news, reviews, new albums,
+            live sessions and gigs for the artists you actually play, and nobody else&apos;s. As your listening changes,
+            your magazine changes with it. A new edition lands in your inbox every Saturday morning. Free, no ads.
           </p>
           <ul className="features">
             <li>
+              <b>Built from your listening</b>Your most-played artists lead the issue, and your own top genres become
+              its sections, whether that&apos;s hip-hop, jazz, metal or all three.
+            </li>
+            <li>
+              <b>Keeps up with you</b>We re-read your Last.fm every week, so this month&apos;s obsession is in next
+              Saturday&apos;s issue, and the artists you&apos;ve moved on from fade out.
+            </li>
+            <li>
+              <b>Every Saturday, by email</b>A fresh edition in your inbox each Saturday morning, with a web version to
+              read anywhere. Your first issue arrives the morning after you sign up.
+            </li>
+          </ul>
+          <ul className="features minor">
+            <li>
               <b>The news</b>Original headlines from Pitchfork, Stereogum, The Quietus, Kerrang! and more, linked to
-              the real articles and sorted into hip-hop, heavy and indie.
+              the real articles.
             </li>
             <li>
-              <b>Gaps in your collection</b>Critically acclaimed albums by artists you love that you&apos;ve barely
-              played.
+              <b>Gaps in your collection</b>Acclaimed albums by artists you love that you&apos;ve barely played.
             </li>
             <li>
-              <b>Gigs</b>Your artists playing your home city and two more, with ticket links.
+              <b>Gigs</b>Your artists playing your home city and two more, plus acclaimed acts coming to your town.
             </li>
           </ul>
           <Suspense>

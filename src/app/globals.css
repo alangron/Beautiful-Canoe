@@ -84,3 +84,7 @@ td .note { display: block; color: var(--muted); font-size: 13px; }
 .artists summary { cursor: pointer; font: 600 15px "Libre Franklin", sans-serif; padding: 6px 0; }
 .artists summary::marker { color: var(--red); }
 .artists[open] summary { margin-bottom: 8px; }
+.lede { font-size: 18px; line-height: 1.55; color: var(--ink); max-width: 62ch; }
+.features.minor { margin-top: 4px; }
+.features.minor b { font-size: 17px; }
+.features.minor li { border-top-width: 1.5px; color: var(--muted); }
