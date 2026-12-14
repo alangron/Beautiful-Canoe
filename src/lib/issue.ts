@@ -1,5 +1,5 @@
 import { type City, cityByKey, matchCity } from "./cities";
-import { isKidsOrXmas, isXmasHeadline, type Section, sectionFor } from "./genre";
+import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { type AffiliateRule, ticketLink } from "./tickets";
 
 export type IssueReader = {
@@ -100,11 +100,13 @@ export type GigRow = {
   link: string | null;
   soldOut: boolean;
 };
+export type IssueSection = { key: string; title: string; items: Headline[] };
 export type Issue = {
   number: number;
   weekOf: Date;
   cities: City[];
-  sections: Record<Section, Headline[]>;
+  /** Headlines grouped under the reader's own top genres, most-listened first. Only non-empty sections. */
+  sections: IssueSection[];
   lead: Headline | null;
   covered: string[];
   nothingNew: string[];
@@ -226,7 +228,14 @@ export function buildIssue(input: {
 
   // Headlines from the past NEWS_DAYS days about the reader's artists, filed
   // under the section of the most-played artist they mention.
-  const sections: Record<Section, Headline[]> = { hiphop: [], heavy: [], indie: [] };
+  // Sections come from the reader's own listening: their top genres by weight.
+  const genreOf = new Map([...weight.keys()].map((k) => [k, genreFor(byKey.get(k)!.tags)]));
+  const plan = readerSections([...weight.entries()].map(([k, w]) => ({ genre: genreOf.get(k)!, weight: w })));
+  const byGenre = new Map<string, Headline[]>();
+  const sectionKeyFor = (artist: string) => {
+    const g = genreOf.get(artist)!;
+    return plan.keys.has(g.key) ? g.key : MORE_SECTION.key;
+  };
   const covered = new Set<string>();
   const newsSince = now.getTime() - NEWS_DAYS * DAY;
   const all: Headline[] = [];
@@ -253,11 +262,14 @@ export function buildIssue(input: {
       source: art.source,
       date: art.publishedAt,
     };
-    sections[sectionFor(byKey.get(keys[0])!.tags)].push(h);
+    const sk = sectionKeyFor(keys[0]);
+    byGenre.set(sk, [...(byGenre.get(sk) ?? []), h]);
     all.push(h);
     keys.forEach((k) => covered.add(k));
   }
-  for (const list of Object.values(sections)) list.sort((a, b) => b.date.getTime() - a.date.getTime());
+  const sections: IssueSection[] = [...plan.sections, MORE_SECTION]
+    .map((sec) => ({ ...sec, items: (byGenre.get(sec.key) ?? []).sort((a, b) => b.date.getTime() - a.date.getTime()) }))
+    .filter((sec) => sec.items.length);
 
   // Lead story: the headline about the reader's most-played artist, newest first on ties.
   const topWeight = (h: Headline) => weight.get(h.artistKeys[0]) ?? 0;
