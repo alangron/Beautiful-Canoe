@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { type OutgoingEmail, sendBatch } from "@/lib/email";
 import { issueSaturday } from "@/lib/issue";
@@ -9,9 +9,10 @@ import type { AnyDb } from "./weekly";
 const { readers } = schema;
 
 /**
- * Emails this week's issue to every subscribed reader not yet sent it since Saturday 00:00 UTC.
- * Safe to run more than once: each reader gets one email a week. Readers whose first issue
- * is still being built are skipped until it is ready.
+ * Runs every morning (see vercel.json) and sends:
+ * - a reader's first issue, the morning after they sign up (once a nightly job has run for them);
+ * - on Saturdays, the weekly edition to every subscribed reader not yet sent one since Saturday 00:00 UTC.
+ * Safe to run more than once. Readers whose issue is still being built wait for the next run.
  */
 export async function sendWeeklyEmails(
   db: AnyDb,
@@ -20,11 +21,17 @@ export async function sendWeeklyEmails(
   const now = opts.now ?? new Date();
   const send = opts.send ?? sendBatch;
   const weekStart = issueSaturday(now);
+  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const report = { sent: 0, skipped: 0, failed: 0 };
+  // First issue: never emailed, and signed up before today (so last night's job has run for them).
+  const first = and(isNull(readers.lastEmailedAt), lt(readers.createdAt, todayStart));
+  const conditions: (SQL | undefined)[] = [first];
+  // Saturday: everyone not emailed since this Saturday began (signed up before today, as above).
+  if (now.getUTCDay() === 6) conditions.push(and(lt(readers.lastEmailedAt, weekStart), lt(readers.createdAt, todayStart)));
   const due = await db
-    .select({ id: readers.id, email: readers.email, token: readers.token })
+    .select({ id: readers.id, email: readers.email, token: readers.token, lastEmailedAt: readers.lastEmailedAt })
     .from(readers)
-    .where(and(eq(readers.weeklyEmail, true), or(isNull(readers.lastEmailedAt), lt(readers.lastEmailedAt, weekStart))))
+    .where(and(eq(readers.weeklyEmail, true), or(...conditions)))
     .limit(opts.limit ?? 500);
 
   const ready: { id: string; msg: OutgoingEmail }[] = [];
@@ -39,6 +46,7 @@ export async function sendWeeklyEmails(
       issueUrl: `${opts.site}/issue/${r.token}`,
       unsubscribeUrl,
       kofiUrl: process.env.KOFI_URL || undefined,
+      first: !r.lastEmailedAt,
     });
     ready.push({
       id: r.id,

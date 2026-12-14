@@ -1,6 +1,6 @@
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 
-type Links = { issueUrl: string; unsubscribeUrl: string; kofiUrl?: string };
+type Links = { issueUrl: string; unsubscribeUrl: string; kofiUrl?: string; first?: boolean };
 type ScoreList = { source: string; text: string; url: string | null }[];
 
 const esc = (s: string) =>
@@ -61,9 +61,17 @@ function gigTable(rows: GigRow[]) {
 
 /** The weekly issue as an email: the same sections as the web page, linking to the full issue. */
 export function renderIssueEmail(issue: Issue, links: Links): { subject: string; html: string; text: string } {
-  const subject = `Beautiful Canoe #${issue.number}: ${issue.lead ? issue.lead.title : "your week in music"}`;
+  const subject = links.first
+    ? `Your first Beautiful Canoe${issue.lead ? `: ${issue.lead.title}` : ""}`
+    : `Beautiful Canoe #${issue.number}: ${issue.lead ? issue.lead.title : "your week in music"}`;
   const body: string[] = [];
   const text: string[] = [`BEAUTIFUL/CANOE · Issue ${issue.number} · Week of ${long(issue.weekOf)}`, ""];
+  if (links.first) {
+    const welcome =
+      "Welcome to your first issue, built from what you listen to on Last.fm. A new edition arrives every Saturday morning. Gaps in your collection and hometown picks fill out over your first week, as we look up reviews of your artists' albums.";
+    body.push(`<p style="font-family:${SANS};font-size:14px;background:#f4f3f0;border-left:4px solid ${RED};padding:10px 12px;margin:0 0 18px">${esc(welcome)}</p>`);
+    text.push(welcome, "");
+  }
 
   if (issue.lead) {
     body.push(
