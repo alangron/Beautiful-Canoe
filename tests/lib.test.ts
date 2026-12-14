@@ -70,8 +70,8 @@ describe("genres from listening", () => {
       { genre: g("Jazz"), weight: 1 },
       ...["A", "B", "C", "D", "E", "F"].map((t, i) => ({ genre: g(t), weight: 0.5 - i * 0.01 })),
     ]);
-    expect(sections.map((s) => s.title)).toEqual(["Jazz", "Hip-hop", "A", "B", "C", "D"]);
-    expect(keys.has("F")).toBe(false);
+    expect(sections.map((s) => s.title)).toEqual(["Jazz", "Hip-hop", "A"]);
+    expect(keys.has("B")).toBe(false);
   });
 });
 

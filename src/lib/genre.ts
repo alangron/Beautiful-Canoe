@@ -37,8 +37,8 @@ export function genreFor(tags: string[]): { key: string; title: string } {
   return useful[0] ? { key: `tag:${useful[0]}`, title: titleCase(useful[0]) } : { key: "other", title: "Other" };
 }
 
-/** Sections a reader's issue shows: their top genres by listening, the rest grouped as "More from your artists". */
-export const MAX_SECTIONS = 6;
+/** Sections a reader's issue shows: their top 3 genres by listening, the rest grouped as "More from your artists". */
+export const MAX_SECTIONS = 3;
 export const MORE_SECTION = { key: "more", title: "More from your artists" };
 
 export function readerSections(weights: { genre: { key: string; title: string }; weight: number }[]) {
