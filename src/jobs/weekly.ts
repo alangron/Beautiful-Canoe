@@ -180,7 +180,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     await db
       .insert(articles)
       .values({ ...item, artistKeys: keys })
-      .onConflictDoUpdate({ target: articles.url, set: { artistKeys: keys, title: item.title } });
+      .onConflictDoUpdate({ target: articles.url, set: { artistKeys: keys, title: item.title, summary: item.summary ?? null } });
     report.articles++;
   }
 

@@ -41,7 +41,7 @@ const fake: Sources = {
   tags: async (name) =>
     ({ Geese: ["indie rock"], "Armand Hammer": ["hip-hop"], Converge: ["metalcore"] })[name] ?? ["soundtrack"],
   feeds: async () => [
-    { title: "Geese announce UK tour", url: "https://stereogum.com/1", source: "Stereogum", publishedAt: new Date("2026-12-03T10:00:00Z") },
+    { title: "Geese announce UK tour", url: "https://stereogum.com/1", source: "Stereogum", publishedAt: new Date("2026-12-03T10:00:00Z"), summary: "Twelve dates in March." },
     { title: "Armand Hammer's new album reviewed", url: "https://npr.org/2", source: "NPR Music", publishedAt: new Date("2026-12-01T10:00:00Z") },
     { title: "HUNTR/X Christmas special", url: "https://x/3", source: "Somewhere", publishedAt: new Date("2026-12-02T10:00:00Z") },
     { title: "Old Converge news", url: "https://x/4", source: "Lambgoat", publishedAt: new Date("2026-10-01T10:00:00Z") },
@@ -105,10 +105,11 @@ describe("daily job and issue", () => {
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.number).toBe(2);
     expect(issue.lead?.title).toBe("Geese announce UK tour");
+    expect(issue.lead?.summary).toBe("Twelve dates in March.");
     // Sections follow the reader's listening (Geese weighs most); the Converge story is too old, so no Heavy section.
     expect(issue.sections.map((s) => [s.title, s.items.map((h) => h.title)])).toEqual([
-      ["Indie & rock", ["Geese announce UK tour"]],
-      ["Hip-hop", ["Armand Hammer's new album reviewed"]],
+      ["Indie & rock news", ["Geese announce UK tour"]],
+      ["Hip-hop news", ["Armand Hammer's new album reviewed"]],
     ]);
     expect(issue.nothingNew).toEqual(["Converge"]);
     expect(issue.covered).not.toContain("HUNTR/X"); // hidden as kids' music

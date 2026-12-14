@@ -25,6 +25,7 @@ export type IssueArticle = {
   publishedAt: Date;
   artistKeys: string[];
   kind?: string;
+  summary?: string | null;
 };
 export type IssueRelease = {
   artistKey: string;
@@ -90,7 +91,16 @@ export type Gap = {
   deezerUrl: string;
 };
 
-export type Headline = { artistKeys: string[]; artists: string[]; title: string; url: string; source: string; date: Date };
+export type Headline = {
+  artistKeys: string[];
+  artists: string[];
+  title: string;
+  url: string;
+  source: string;
+  date: Date;
+  /** The outlet's own standfirst from its feed, trimmed. */
+  summary: string | null;
+};
 export type GigRow = {
   date: string;
   artist: string;
@@ -246,7 +256,7 @@ export function buildIssue(input: {
       if (art.publishedAt.getTime() < watchSince || art.publishedAt.getTime() > now.getTime()) continue;
       const keys = art.artistKeys.filter(mine).sort((a, b) => weight.get(b)! - weight.get(a)!);
       if (!keys.length) continue;
-      watch.push({ artistKeys: keys, artists: keys.map(nameOf), title: art.title, url: art.url, source: art.source, date: art.publishedAt });
+      watch.push({ artistKeys: keys, artists: keys.map(nameOf), title: art.title, url: art.url, source: art.source, date: art.publishedAt, summary: art.summary ?? null });
       keys.forEach((k) => covered.add(k));
       continue;
     }
@@ -261,6 +271,7 @@ export function buildIssue(input: {
       url: art.url,
       source: art.source,
       date: art.publishedAt,
+      summary: art.summary ?? null,
     };
     const sk = sectionKeyFor(keys[0]);
     byGenre.set(sk, [...(byGenre.get(sk) ?? []), h]);

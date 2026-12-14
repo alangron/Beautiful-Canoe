@@ -88,3 +88,5 @@ td .note { display: block; color: var(--muted); font-size: 13px; }
 .features.minor { margin-top: 4px; }
 .features.minor b { font-size: 17px; }
 .features.minor li { border-top-width: 1.5px; color: var(--muted); }
+.sum { font: 400 15px/1.45 "Source Serif 4", Georgia, serif; margin: 2px 0 6px; max-width: 62ch; }
+.sum.lead { font-size: clamp(17px, 1.6vw, 20px); margin: 0 0 10px; }

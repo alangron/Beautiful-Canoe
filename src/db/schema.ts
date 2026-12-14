@@ -114,6 +114,8 @@ export const articles = pgTable(
     artistKeys: jsonb("artist_keys").$type<string[]>().notNull(),
     /** "news" from outlets' feeds, or "video" from session and review channels. */
     kind: text("kind").notNull().default("news"),
+    /** The outlet's own standfirst or description from its feed, plain text, trimmed. */
+    summary: text("summary"),
   },
   (t) => [index("articles_published_idx").on(t.publishedAt)],
 );
@@ -140,3 +142,10 @@ export const gigs = pgTable(
   },
   (t) => [index("gigs_artist_idx").on(t.artistKey)],
 );
+
+/** What each scheduled job did last time, for /api/health. */
+export const jobRuns = pgTable("job_runs", {
+  job: text("job").primaryKey(),
+  ranAt: timestamp("ran_at", { withTimezone: true }).notNull(),
+  report: jsonb("report").$type<Record<string, unknown>>().notNull(),
+});

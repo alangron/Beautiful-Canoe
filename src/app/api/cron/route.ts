@@ -1,5 +1,6 @@
 import { getDb } from "@/db";
 import { runDaily, runExtra } from "@/jobs/weekly";
+import { logged } from "@/lib/job-log";
 
 export const maxDuration = 300;
 
@@ -11,6 +12,7 @@ export async function GET(request: Request) {
   }
   // part=extra: release radar and reviews (MusicBrainz is slow, so it runs as its own job).
   const part = new URL(request.url).searchParams.get("part");
-  const report = part === "extra" ? await runExtra(getDb()) : await runDaily(getDb());
+  const db = getDb();
+  const report = part === "extra" ? await logged(db, "extra", () => runExtra(db)) : await logged(db, "daily", () => runDaily(db));
   return Response.json(report);
 }

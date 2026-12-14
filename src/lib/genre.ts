@@ -39,7 +39,7 @@ export function genreFor(tags: string[]): { key: string; title: string } {
 
 /** Sections a reader's issue shows: their top 3 genres by listening, the rest grouped as "More from your artists". */
 export const MAX_SECTIONS = 3;
-export const MORE_SECTION = { key: "more", title: "More from your artists" };
+export const MORE_SECTION = { key: "more", title: "More news from your artists" };
 
 export function readerSections(weights: { genre: { key: string; title: string }; weight: number }[]) {
   const total = new Map<string, { key: string; title: string; weight: number }>();
@@ -50,7 +50,7 @@ export function readerSections(weights: { genre: { key: string; title: string };
   }
   const ranked = [...total.values()].sort((a, b) => b.weight - a.weight);
   const shown = ranked.slice(0, MAX_SECTIONS);
-  return { sections: shown.map(({ key, title }) => ({ key, title })), keys: new Set(shown.map((g) => g.key)) };
+  return { sections: shown.map(({ key, title }) => ({ key, title: `${title} news` })), keys: new Set(shown.map((g) => g.key)) };
 }
 
 const KIDS_TAGS = ["children's music", "childrens music", "kids", "children", "nursery rhymes", "disney", "kids music", "lullaby"];
