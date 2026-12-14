@@ -6,7 +6,7 @@ import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { mergeTopArtists } from "@/lib/lastfm";
 import { parseReleaseGroups } from "@/lib/musicbrainz";
-import { makeMatcher } from "@/lib/news";
+import { cleanSummary, makeMatcher } from "@/lib/news";
 import { parseRules, ticketLink } from "@/lib/tickets";
 import { artistKey } from "@/lib/text";
 
@@ -70,7 +70,7 @@ describe("genres from listening", () => {
       { genre: g("Jazz"), weight: 1 },
       ...["A", "B", "C", "D", "E", "F"].map((t, i) => ({ genre: g(t), weight: 0.5 - i * 0.01 })),
     ]);
-    expect(sections.map((s) => s.title)).toEqual(["Jazz", "Hip-hop", "A"]);
+    expect(sections.map((s) => s.title)).toEqual(["Jazz news", "Hip-hop news", "A news"]);
     expect(keys.has("B")).toBe(false);
   });
 });
@@ -168,5 +168,22 @@ describe("matchCity", () => {
     expect(matchCity({ lat: 53.38, lon: -1.47, city: "Sheffield" }, cities)?.key).toBe("sheffield");
     expect(matchCity({ lat: 51.5, lon: -0.12, city: "London" }, cities)).toBeUndefined();
     expect(matchCity({ lat: null, lon: null, city: "leeds" }, cities)?.key).toBe("leeds");
+  });
+});
+
+describe("feed summaries", () => {
+  it("strips tags, entities and feed boilerplate", () => {
+    expect(cleanSummary("<p>Geese&#8217;s new album is &amp; loud.</p><p>The post Geese review appeared first on Stereogum.</p>")).toBe(
+      "Geese\u2019s new album is & loud.",
+    );
+  });
+  it("drops a summary that only repeats the headline", () => {
+    expect(cleanSummary("Geese announce UK tour", "Geese announce UK tour")).toBeNull();
+    expect(cleanSummary("   ")).toBeNull();
+  });
+  it("cuts long text at a word with an ellipsis", () => {
+    const out = cleanSummary("word ".repeat(100))!;
+    expect(out.length).toBeLessThanOrEqual(241);
+    expect(out.endsWith("word\u2026")).toBe(true);
   });
 });

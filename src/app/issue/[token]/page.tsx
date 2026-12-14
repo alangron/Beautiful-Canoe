@@ -32,6 +32,7 @@ function HeadlineItem({ h }: { h: Headline }) {
       <a className="hl" href={h.url} rel="noopener">
         {h.title}
       </a>
+      {h.summary && <p className="sum">{h.summary}</p>}
       <div className="src">{h.source}</div>
     </li>
   );
@@ -209,6 +210,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     {issue.lead.title}
                   </a>
                 </h1>
+                {issue.lead.summary && <p className="sum lead">{issue.lead.summary}</p>}
                 <div className="src">
                   {issue.lead.source} · {fmtDay(issue.lead.date)}
                 </div>
@@ -224,6 +226,11 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <section key={s.key} className={`band${i % 2 === 0 ? " alt" : ""}`} id={sectionId(s.key)}>
           <div className="wrap">
             <h2>{s.title}</h2>
+            {i === 0 && (
+              <p className="src intro">
+                Headlines about your artists from the past fortnight. Each one links to the original article.
+              </p>
+            )}
             <ul className="list">
               {s.items.map((h) => (
                 <HeadlineItem key={h.url} h={h} />
@@ -266,7 +273,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     </b>{" "}
                     · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
                   </div>
-                  <ScoreLinks scores={g.scores} wikiUrl={g.wikiUrl} />
+                  <ScoreLinks scores={g.scores} wikiUrl={null} />
                   <a className="dz" href={g.deezerUrl}>
                     Listen on Deezer ↗
                   </a>

@@ -29,6 +29,13 @@
       "when": 1797201864755,
       "tag": "0003_personal_parity",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797234529507,
+      "tag": "0004_issue_feedback",
+      "breakpoints": true
     }
   ]
 }

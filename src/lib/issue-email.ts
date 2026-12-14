@@ -36,9 +36,12 @@ function deezer(href: string) {
 function item(inner: string) {
   return `<div style="padding:10px 0;border-bottom:1px solid #ddd">${inner}</div>`;
 }
+function summary(s: string | null, size = 15) {
+  return s ? `<div style="font-family:${SERIF};font-size:${size}px;line-height:1.45;color:#333;margin:2px 0 4px">${esc(s)}</div>` : "";
+}
 function headline(h: Headline) {
   return item(
-    `${who(`${h.artists.join(" · ")} · ${short(h.date)}`)}<div style="font-family:${SERIF};font-size:18px;line-height:1.3;margin:2px 0">${link(h.url, h.title, "color:#111;text-decoration:none")}</div><div style="font-family:${SANS};font-size:12px;color:#666">${esc(h.source)}</div>`,
+    `${who(`${h.artists.join(" · ")} · ${short(h.date)}`)}<div style="font-family:${SERIF};font-size:18px;line-height:1.3;margin:2px 0">${link(h.url, h.title, "color:#111;text-decoration:none")}</div>${summary(h.summary)}<div style="font-family:${SANS};font-size:12px;color:#666">${esc(h.source)}</div>`,
   );
 }
 function release(r: ReleaseRow, withReviews: boolean) {
@@ -75,15 +78,17 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
 
   if (issue.lead) {
     body.push(
-      `${who(issue.lead.artists[0])}<h1 style="font-family:Impact,'Anton',${SANS};font-size:34px;line-height:1.05;font-weight:normal;margin:4px 0 6px">${link(issue.lead.url, issue.lead.title, "color:#111;text-decoration:none")}</h1><div style="font-family:${SANS};font-size:13px;color:#666">${esc(issue.lead.source)} · ${short(issue.lead.date)}</div>`,
+      `${who(issue.lead.artists[0])}<h1 style="font-family:Impact,'Anton',${SANS};font-size:34px;line-height:1.05;font-weight:normal;margin:4px 0 6px">${link(issue.lead.url, issue.lead.title, "color:#111;text-decoration:none")}</h1>${summary(issue.lead.summary, 17)}<div style="font-family:${SANS};font-size:13px;color:#666">${esc(issue.lead.source)} · ${short(issue.lead.date)}</div>`,
     );
     text.push(`${issue.lead.title} (${issue.lead.source}) ${issue.lead.url}`, "");
   }
 
-  for (const s of issue.sections) {
-    body.push(h2(s.title), ...s.items.map(headline));
+  issue.sections.forEach((s, i) => {
+    body.push(h2(s.title));
+    if (i === 0) body.push(intro("Headlines about your artists from the past fortnight. Each one links to the original article."));
+    body.push(...s.items.map(headline));
     text.push(s.title.toUpperCase(), ...s.items.map((h) => `- ${h.artists.join(", ")}: ${h.title} (${h.source}) ${h.url}`), "");
-  }
+  });
   if (issue.outNow.length) {
     body.push(h2("Out now"), intro("New albums and EPs from the past fortnight, with their reviews so far."), ...issue.outNow.map((r) => release(r, true)));
     text.push("OUT NOW", ...issue.outNow.map((r) => `- ${r.artist}: ${r.title} (${r.date}) ${r.deezerUrl}`), "");
@@ -94,7 +99,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
       intro("Well-reviewed albums by artists you play a lot, that you've barely played."),
       ...issue.gaps.map((g) =>
         item(
-          `${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, g.wikiUrl)}${deezer(g.deezerUrl)}`,
+          `${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null)}${deezer(g.deezerUrl)}`,
         ),
       ),
     );

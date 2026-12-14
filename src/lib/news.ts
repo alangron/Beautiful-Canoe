@@ -40,10 +40,52 @@ export const VIDEO_FEEDS: Feed[] = [
   { name: "theneedledrop", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCt7fwAhXDy3oNFTAzF2o8Pw" },
 ];
 
-export type FeedItem = { title: string; url: string; source: string; publishedAt: Date; kind?: "news" | "video" };
+export type FeedItem = {
+  title: string;
+  url: string;
+  source: string;
+  publishedAt: Date;
+  kind?: "news" | "video";
+  summary?: string | null;
+};
+
+const SUMMARY_MAX = 240;
+
+/** Plain-text standfirst from a feed item: tags and entities stripped, cut at a word near SUMMARY_MAX. */
+export function cleanSummary(raw: string | null | undefined, title = ""): string | null {
+  if (!raw) return null;
+  let t = raw
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#8217;|&rsquo;/g, "\u2019")
+    .replace(/&#8216;|&lsquo;/g, "\u2018")
+    .replace(/&#8220;|&ldquo;/g, "\u201c")
+    .replace(/&#8221;|&rdquo;/g, "\u201d")
+    .replace(/&#8211;|&ndash;/g, "\u2013")
+    .replace(/&#8212;|&mdash;/g, "\u2014")
+    .replace(/&#8230;|&hellip;/g, "\u2026")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&[a-z#0-9]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Feeds often end with "The post X appeared first on Y" or "[…]" or "Continue reading".
+  t = t.replace(/\s*(The post .* appeared first on .*|Continue reading.*|Read more.*|\[(…|\.\.\.)\])$/i, "").trim();
+  if (!t || t.toLowerCase() === title.toLowerCase().trim()) return null;
+  if (t.length > SUMMARY_MAX) {
+    const cut = t.slice(0, SUMMARY_MAX);
+    t = `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 160)).replace(/[\s,;:.\u2013\u2014-]+$/, "")}\u2026`;
+  }
+  return t;
+}
 
 export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Promise<FeedItem[]> {
-  const parser = new Parser({ timeout: 15000, headers: { "User-Agent": "BeautifulCanoe/0.1" } });
+  const parser: Parser<object, { mediaGroup?: { "media:description"?: string[] } }> = new Parser({
+    timeout: 15000,
+    headers: { "User-Agent": "BeautifulCanoe/0.1" },
+    customFields: { item: [["media:group", "mediaGroup"]] },
+  });
   const out = await parser.parseURL(feed.url);
   return out.items
     .filter((i) => i.title && i.link)
@@ -53,6 +95,7 @@ export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Pro
       source: feed.name,
       publishedAt: new Date(i.isoDate ?? i.pubDate ?? Date.now()),
       kind,
+      summary: cleanSummary(i.contentSnippet ?? i.summary ?? i.content ?? i.mediaGroup?.["media:description"]?.[0], i.title),
     }));
 }
 

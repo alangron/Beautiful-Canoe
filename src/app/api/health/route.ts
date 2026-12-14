@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { connection } from "next/server";
-import { getDb } from "@/db";
+import { getDb, schema } from "@/db";
 import { loadIssue } from "@/lib/load-issue";
 
 /** Reports whether the app can reach its database. Shows no secrets: only which env vars are set and the error code. */
@@ -12,6 +12,12 @@ export async function GET(request: Request) {
     DATABASE_URL: Boolean(process.env.DATABASE_URL),
     LASTFM_API_KEY: Boolean(process.env.LASTFM_API_KEY),
     CRON_SECRET: Boolean(process.env.CRON_SECRET),
+    SKIDDLE_API_KEY: Boolean(process.env.SKIDDLE_API_KEY),
+    RESEND_API_KEY: Boolean(process.env.RESEND_API_KEY),
+    EMAIL_FROM: Boolean(process.env.EMAIL_FROM),
+    SITE_URL: Boolean(process.env.SITE_URL),
+    AFFILIATE_RULES: Boolean(process.env.AFFILIATE_RULES),
+    KOFI_URL: Boolean(process.env.KOFI_URL),
   };
   let port: string | null = null;
   try {
@@ -21,8 +27,34 @@ export async function GET(request: Request) {
   }
   try {
     const started = Date.now();
-    await getDb().execute(sql`select 1`);
-    return Response.json({ db: "ok", ms: Date.now() - started, port, env });
+    const db = getDb();
+    await db.execute(sql`select 1`);
+    const ms = Date.now() - started;
+    // What the scheduled jobs last did, and how much data they have gathered. Counts only, nothing personal.
+    const [jobs, counts] = await Promise.all([
+      db.select().from(schema.jobRuns).catch(() => null),
+      db
+        .execute(
+          sql`select
+            (select count(*)::int from readers) as readers,
+            (select count(*)::int from artists) as artists,
+            (select count(*)::int from artists where gigs_at is not null) as artists_gig_checked,
+            (select count(*)::int from artists where releases_at is not null) as artists_release_checked,
+            (select json_object_agg(kind, n) from (select kind, count(*)::int n from articles group by kind) a) as articles,
+            (select json_object_agg(source, n) from (select source, count(*)::int n from gigs group by source) g) as gigs,
+            (select count(*)::int from releases) as releases`,
+        )
+        .catch(() => null),
+    ]);
+    const row = counts ? (Array.isArray(counts) ? counts[0] : (counts as { rows?: unknown[] }).rows?.[0]) : null;
+    return Response.json({
+      db: "ok",
+      ms,
+      port,
+      env,
+      jobs: jobs ? Object.fromEntries(jobs.map((j) => [j.job, { ranAt: j.ranAt, ...j.report }])) : "job_runs table missing",
+      data: row ?? "unavailable",
+    });
   } catch (e) {
     const err = ((e as { cause?: unknown }).cause ?? e) as { code?: string; name?: string; message?: string };
     const reason = (err.code ?? err.name ?? "error") + ": " + (err.message ?? "").replace(/postgres(ql)?:\/\/\S+/g, "[url]").slice(0, 200);
