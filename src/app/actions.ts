@@ -81,3 +81,12 @@ export async function resendLink(form: FormData) {
   }
   redirect("/?sent=1");
 }
+
+/** Turns a reader's weekly email off or on, from the unsubscribe page. */
+export async function setSubscription(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  const on = form.get("on") === "1";
+  const { setWeeklyEmail } = await import("@/jobs/email");
+  if (!token || !(await setWeeklyEmail(getDb(), token, on))) redirect("/");
+  redirect(`/unsubscribe/${token}?done=${on ? "on" : "off"}`);
+}

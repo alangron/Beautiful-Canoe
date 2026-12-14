@@ -56,16 +56,21 @@ export function billedActs(e: SkiddleEvent): string[] {
   return [headliner.replace(/\s+live$/i, "").trim()];
 }
 
-/** Turns city events into gigs for the artists we follow (matched by normalised name). */
-export function matchSkiddle(events: SkiddleEvent[], followed: Map<string, string>): FoundGig[] {
+/**
+ * Turns city events into gigs for the artists we follow (matched by normalised name).
+ * With `allActsUntil`, events up to that date also yield every listed act, for hometown picks.
+ */
+export function matchSkiddle(events: SkiddleEvent[], followed: Map<string, string>, allActsUntil?: string): FoundGig[] {
   const out: FoundGig[] = [];
   for (const e of events) {
     const cancelled = e.cancelled === true || e.cancelled === 1 || e.cancelled === "1";
     if (cancelled || !e.date || !e.venue?.name || !e.venue.town) continue;
     const acts = billedActs(e);
+    const listed = new Set((e.artists ?? []).map((a) => artistKey(a.name ?? "")));
+    const everyone = !!allActsUntil && e.date.slice(0, 10) <= allActsUntil;
     for (const act of acts) {
       const key = artistKey(act);
-      if (!followed.has(key)) continue;
+      if (!key || (!followed.has(key) && !(everyone && listed.has(key)))) continue;
       out.push({
         artistKey: key,
         date: e.date.slice(0, 10),
@@ -78,6 +83,7 @@ export function matchSkiddle(events: SkiddleEvent[], followed: Map<string, strin
         ticketUrl: e.link ?? null,
         soldOut: false,
         source: "skiddle",
+        artistName: act,
       });
     }
   }

@@ -16,13 +16,16 @@ import {
   userTopAlbums,
   type WeightedArtist,
 } from "@/lib/lastfm";
-import { FEEDS, type FeedItem, makeMatcher, readFeed } from "@/lib/news";
+import { artistReleases, type FoundRelease } from "@/lib/musicbrainz";
+import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyDb = PgDatabase<PgQueryResultHKT, typeof schema, any>;
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases } = schema;
 
 const DAY = 86_400_000;
+/** Hometown picks look this far ahead. */
+export const PICKS_DAYS = 84;
 
 /** Pluggable data sources, so tests can run the job without the network. */
 export type Sources = {
@@ -31,27 +34,40 @@ export type Sources = {
   feeds: () => Promise<FeedItem[]>;
   gigs: (name: string) => Promise<FoundGig[]>;
   /** Gigs in one city between two dates for any of the given artists (key → name). Optional: city-wide sources. */
-  cityGigs?: (city: City, from: string, to: string, followed: Map<string, string>) => Promise<FoundGig[]>;
+  cityGigs?: (city: City, from: string, to: string, followed: Map<string, string>, allActsUntil?: string) => Promise<FoundGig[]>;
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
+  /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
+  releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
 };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const liveSources: Sources = {
   topArtists: (user) => readerTopArtists(user),
   tags: (name) => artistTags(name),
   feeds: async () => {
-    const results = await Promise.allSettled(FEEDS.map(readFeed));
+    const results = await Promise.allSettled([
+      ...FEEDS.map((f) => readFeed(f, "news")),
+      ...VIDEO_FEEDS.map((f) => readFeed(f, "video")),
+    ]);
     return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   },
   gigs: async (name) => {
     const [bit, tm] = await Promise.allSettled([bandsintownGigs(name), ticketmasterGigs(name)]);
     return [...(bit.status === "fulfilled" ? bit.value : []), ...(tm.status === "fulfilled" ? tm.value : [])];
   },
-  cityGigs: async (city, from, to, followed) => matchSkiddle(await skiddleCityEvents(city, from, to), followed),
+  cityGigs: async (city, from, to, followed, allActsUntil) =>
+    matchSkiddle(await skiddleCityEvents(city, from, to), followed, allActsUntil),
   topAlbums: (user) => userTopAlbums(user),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
+  // MusicBrainz asks for no more than one request a second.
+  releases: async (name, from, to) => {
+    await sleep(1100);
+    return artistReleases(name, from, to);
+  },
 };
 
 /** Replace a reader's artist list with their current Last.fm top artists. */
@@ -96,7 +112,7 @@ export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArt
 export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_LIMITS) {
   const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, cities: 0, gigs: 0, albumsChecked: 0, errors: [] as string[] };
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const saveGig = (g: FoundGig, seenAt: Date, firstSeenAt: Date = seenAt) =>
+  const saveGig = ({ artistName: _name, ...g }: FoundGig, seenAt: Date, firstSeenAt: Date = seenAt) =>
     db
       .insert(gigs)
       .values({ ...g, id: gigId(g), firstSeenAt, seenAt })
@@ -127,13 +143,18 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     }
   }
 
-  // Only artists someone still follows are worth work.
+  // Only artists someone still follows are worth work, plus acts playing a reader's home city soon (hometown picks).
   const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
+  const pickActs = db
+    .selectDistinct({ key: gigs.artistKey })
+    .from(gigs)
+    .where(and(eq(gigs.source, "skiddle"), lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10))));
+  const tracked = (col: typeof artists.key | typeof albums.artistKey) => or(inArray(col, followed), inArray(col, pickActs));
 
   const untagged = await db
     .select({ key: artists.key, name: artists.name })
     .from(artists)
-    .where(and(inArray(artists.key, followed), or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
+    .where(and(tracked(artists.key), or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
     .limit(limits.tagArtists);
   for (const a of untagged) {
     try {
@@ -190,6 +211,8 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
   if (src.cityGigs) {
     const cityRows = await db.select({ a: readers.homeCity, b: readers.city2, c: readers.city3 }).from(readers);
     const cityKeys = [...new Set(cityRows.flatMap((r) => [r.a, r.b, r.c]).filter((k): k is string => !!k))];
+    const homeCities = new Set(cityRows.map((r) => r.a));
+    const picksUntil = new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10);
     const names = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, followed));
     const byKey = new Map(names.map((a) => [a.key, a.name]));
     const from = now.toISOString().slice(0, 10);
@@ -198,8 +221,16 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       const city = cityByKey(key);
       if (!city) continue;
       try {
-        const found = dedupe(await src.cityGigs(city, from, to, byKey));
+        const found = dedupe(await src.cityGigs(city, from, to, byKey, homeCities.has(key) ? picksUntil : undefined));
         if (!found.length) continue;
+        // Acts new to us (hometown picks) get an artist row, so their albums and reviews are looked up.
+        const newActs = found.filter((g) => !byKey.has(g.artistKey) && g.artistName);
+        if (newActs.length) {
+          await db
+            .insert(artists)
+            .values(newActs.map((g) => ({ key: g.artistKey, name: g.artistName! })))
+            .onConflictDoNothing();
+        }
         // On a city's first search everything already on sale is old news, not "just announced".
         const [seen] = await db
           .select({ n: sql<number>`count(*)::int` })
@@ -226,7 +257,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
   const needAlbums = await db
     .select({ key: artists.key, name: artists.name })
     .from(artists)
-    .where(and(inArray(artists.key, followed), or(isNull(artists.albumsAt), lt(artists.albumsAt, new Date(now.getTime() - 90 * DAY)))))
+    .where(and(tracked(artists.key), or(isNull(artists.albumsAt), lt(artists.albumsAt, new Date(now.getTime() - 90 * DAY)))))
     .limit(limits.tagArtists);
   for (const a of needAlbums) {
     try {
@@ -246,7 +277,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .select({ key: albums.key, title: albums.title, artist: artists.name })
     .from(albums)
     .innerJoin(artists, eq(albums.artistKey, artists.key))
-    .where(and(inArray(albums.artistKey, followed), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)))))
+    .where(and(tracked(albums.artistKey), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)))))
     .orderBy(sql`${albums.checkedAt} asc nulls first`)
     .limit(limits.albumChecks);
   for (const al of unchecked) {
@@ -285,4 +316,78 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
     else byId.set(id, { ...cur, ticketUrl: cur.ticketUrl ?? g.ticketUrl, soldOut: cur.soldOut || g.soldOut, lat: cur.lat ?? g.lat, lon: cur.lon ?? g.lon });
   }
   return [...byId.values()];
+}
+
+export type ExtraLimits = { releaseArtists: number; reviewChecks: number };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40 };
+
+/**
+ * The second daily job (kept apart because MusicBrainz must be called slowly):
+ * 1. Release radar: ask MusicBrainz for each followed artist's albums and EPs from
+ *    30 days ago to 10 weeks ahead, once a week per artist.
+ * 2. Reception: look up the reviews (Wikipedia ratings box) of releases out in the
+ *    past three weeks, every two days, since reviews keep arriving.
+ */
+export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_EXTRA_LIMITS) {
+  const report = { releaseArtists: 0, releases: 0, reviewed: 0, errors: [] as string[] };
+  if (!src.releases) return report;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
+  const from = iso(now.getTime() - 30 * DAY);
+  const to = iso(now.getTime() + 70 * DAY);
+
+  const due = await db
+    .select({ key: artists.key, name: artists.name })
+    .from(artists)
+    .where(and(inArray(artists.key, followed), or(isNull(artists.releasesAt), lt(artists.releasesAt, new Date(now.getTime() - 6 * DAY)))))
+    .orderBy(sql`${artists.releasesAt} asc nulls first`)
+    .limit(limits.releaseArtists);
+  for (const a of due) {
+    try {
+      const found = await src.releases(a.name, from, to);
+      for (const r of found) {
+        await db
+          .insert(releases)
+          .values({ ...r, artistKey: a.key })
+          .onConflictDoUpdate({ target: releases.id, set: { title: r.title, type: r.type, date: r.date } });
+        report.releases++;
+      }
+      await db.update(artists).set({ releasesAt: now }).where(eq(artists.key, a.key));
+      report.releaseArtists++;
+    } catch (e) {
+      report.errors.push(`releases ${a.name}: ${(e as Error).message}`);
+    }
+  }
+
+  const recent = await db
+    .select({ id: releases.id, title: releases.title, artist: artists.name })
+    .from(releases)
+    .innerJoin(artists, eq(releases.artistKey, artists.key))
+    .where(
+      and(
+        sql`${releases.date} between ${iso(now.getTime() - 21 * DAY)} and ${iso(now.getTime())}`,
+        or(isNull(releases.reviewsAt), lt(releases.reviewsAt, new Date(now.getTime() - 2 * DAY))),
+      ),
+    )
+    .orderBy(sql`${releases.reviewsAt} asc nulls first`)
+    .limit(limits.reviewChecks);
+  for (const r of recent) {
+    try {
+      const found = await src.acclaim(r.artist, r.title);
+      await db
+        .update(releases)
+        .set({
+          scores: (found?.scores ?? []).map(({ source, text, url }) => ({ source, text, url })),
+          wikiUrl: found?.wikiUrl ?? null,
+          reviewsAt: now,
+        })
+        .where(eq(releases.id, r.id));
+      report.reviewed++;
+    } catch (e) {
+      report.errors.push(`reviews ${r.artist} – ${r.title}: ${(e as Error).message}`);
+    }
+  }
+
+  await db.delete(releases).where(lt(releases.date, iso(now.getTime() - 60 * DAY)));
+  return report;
 }

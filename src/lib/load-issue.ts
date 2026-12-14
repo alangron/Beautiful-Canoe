@@ -1,10 +1,13 @@
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { cityByKey } from "./cities";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
-import { buildIssue, type Issue } from "./issue";
+import { buildIssue, type Issue, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS } from "./issue";
 import { affiliateRules } from "./tickets";
 
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases } = schema;
+const DAY = 86_400_000;
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** Load everything a reader's issue needs and build it. Returns null for an unknown token. */
 export async function loadIssue(db: AnyDb, token: string, now = new Date()): Promise<Issue | null> {
@@ -18,16 +21,46 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   if (!keys.length) {
     return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], rules: [], now });
   }
-  const [artistRows, articleRows, gigRows, readerAlbumRows, albumRows] = await Promise.all([
+  const home = cityByKey(reader.homeCity);
+  const [artistRows, articleRows, gigRows, readerAlbumRows, releaseRows, homeGigRows] = await Promise.all([
     db.select().from(artists).where(inArray(artists.key, keys)),
     db
       .select()
       .from(articles)
       // Recent headlines are few (only ones naming a followed artist are stored); buildIssue picks this reader's.
-      .where(gte(articles.publishedAt, new Date(now.getTime() - 14 * 86_400_000))),
+      .where(gte(articles.publishedAt, new Date(now.getTime() - 14 * DAY))),
     db.select().from(gigs).where(inArray(gigs.artistKey, keys)),
     db.select().from(readerAlbums).where(eq(readerAlbums.readerId, reader.id)),
-    db.select().from(albums).where(and(inArray(albums.artistKey, keys), eq(albums.acclaimed, true))),
+    db
+      .select()
+      .from(releases)
+      .where(
+        and(
+          inArray(releases.artistKey, keys),
+          sql`${releases.date} between ${isoDay(now.getTime() - OUT_NOW_DAYS * DAY)} and ${isoDay(now.getTime() + RADAR_DAYS * DAY)}`,
+        ),
+      ),
+    // Gigs by anyone near the home city soon, for hometown picks (buildIssue applies the exact distance).
+    home
+      ? db
+          .select()
+          .from(gigs)
+          .where(
+            and(
+              sql`${gigs.lat} between ${home.lat - 0.4} and ${home.lat + 0.4}`,
+              sql`${gigs.lon} between ${home.lon - 0.7} and ${home.lon + 0.7}`,
+              sql`${gigs.date} between ${isoDay(now.getTime())} and ${isoDay(now.getTime() + PICKS_DAYS * DAY)}`,
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  const pickKeys = [...new Set(homeGigRows.map((g) => g.artistKey))].filter((k) => !keys.includes(k));
+  const [pickArtistRows, albumRows] = await Promise.all([
+    pickKeys.length ? db.select().from(artists).where(inArray(artists.key, pickKeys)) : Promise.resolve([]),
+    db
+      .select()
+      .from(albums)
+      .where(and(inArray(albums.artistKey, [...keys, ...pickKeys]), eq(albums.acclaimed, true))),
   ]);
   return buildIssue({
     reader,
@@ -37,6 +70,9 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     gigs: gigRows,
     readerAlbums: readerAlbumRows,
     albums: albumRows,
+    releases: releaseRows,
+    homeGigs: homeGigRows,
+    pickArtists: pickArtistRows,
     rules: affiliateRules(),
     now,
   });

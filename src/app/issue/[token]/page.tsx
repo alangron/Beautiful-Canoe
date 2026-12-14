@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { getDb } from "@/db";
 import { SECTION_TITLES, type Section } from "@/lib/genre";
-import type { GigRow, Headline } from "@/lib/issue";
+import type { GigRow, Headline, ReleaseRow } from "@/lib/issue";
 import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
 import { AutoRefresh } from "./auto-refresh";
@@ -34,6 +34,52 @@ function HeadlineItem({ h }: { h: Headline }) {
         {h.title}
       </a>
       <div className="src">{h.source}</div>
+    </li>
+  );
+}
+
+type ScoreList = { source: string; text: string; url: string | null }[];
+
+function ScoreLinks({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | null }) {
+  if (!scores.length && !wikiUrl) return null;
+  return (
+    <div className="scores">
+      {scores.map((sc, i) => (
+        <span key={sc.source}>
+          {i > 0 && " · "}
+          {sc.url ? <a href={sc.url}>{`${sc.source} ${sc.text}`}</a> : `${sc.source} ${sc.text}`}
+        </span>
+      ))}
+      {wikiUrl && (
+        <>
+          {scores.length > 0 && " · "}
+          <a href={`${wikiUrl}#Critical_reception`}>Reviews on Wikipedia</a>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
+  return (
+    <li className="gap">
+      <div className="who">
+        {r.artist}
+        <time>{fmtGigDate(r.date)}</time>
+      </div>
+      <span className="hl">
+        {r.title}
+        {r.type === "EP" && <small className="muted"> (EP)</small>}
+      </span>
+      {reviews &&
+        (r.scores.length || r.wikiUrl ? (
+          <ScoreLinks scores={r.scores} wikiUrl={r.wikiUrl} />
+        ) : (
+          <div className="scores muted">No review scores found yet.</div>
+        ))}
+      <a className="dz" href={r.deezerUrl}>
+        Listen on Deezer ↗
+      </a>
     </li>
   );
 }
@@ -120,7 +166,10 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             {SECTION_TITLES[s]}
           </a>
         ))}
+        {issue.outNow.length > 0 && <a href="#out-now">Out now</a>}
         {issue.gaps.length > 0 && <a href="#gaps">Gaps</a>}
+        {issue.radar.length > 0 && <a href="#radar">Radar</a>}
+        {issue.watch.length > 0 && <a href="#watch">Watch</a>}
         <a href="#gigs">Gigs</a>
       </nav>
 
@@ -197,6 +246,20 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         </section>
       ))}
 
+      {issue.outNow.length > 0 && (
+        <section className="band" id="out-now">
+          <div className="wrap">
+            <h2>Out now</h2>
+            <p className="src intro">New albums and EPs by your artists from the past fortnight, with their reviews so far.</p>
+            <ul className="list">
+              {issue.outNow.map((r) => (
+                <ReleaseItem key={`${r.artist}-${r.title}`} r={r} reviews />
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {issue.gaps.length > 0 && (
         <section className={`band${sections.length % 2 === 0 ? " alt" : ""}`} id="gaps">
           <div className="wrap">
@@ -216,24 +279,39 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     </b>{" "}
                     · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
                   </div>
-                  <div className="scores">
-                    {g.scores.map((sc, i) => (
-                      <span key={sc.source}>
-                        {i > 0 && " · "}
-                        {sc.url ? <a href={sc.url}>{`${sc.source} ${sc.text}`}</a> : `${sc.source} ${sc.text}`}
-                      </span>
-                    ))}
-                    {g.wikiUrl && (
-                      <>
-                        {" · "}
-                        <a href={`${g.wikiUrl}#Critical_reception`}>Reviews on Wikipedia</a>
-                      </>
-                    )}
-                  </div>
+                  <ScoreLinks scores={g.scores} wikiUrl={g.wikiUrl} />
                   <a className="dz" href={g.deezerUrl}>
                     Listen on Deezer ↗
                   </a>
                 </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {issue.radar.length > 0 && (
+        <section className="band" id="radar">
+          <div className="wrap">
+            <h2>Release radar</h2>
+            <p className="src intro">Albums and EPs by your artists with a release date in the next eight weeks.</p>
+            <ul className="list">
+              {issue.radar.map((r) => (
+                <ReleaseItem key={`${r.artist}-${r.title}`} r={r} />
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {issue.watch.length > 0 && (
+        <section className="band alt" id="watch">
+          <div className="wrap">
+            <h2>Watch</h2>
+            <p className="src intro">Live sessions, videos and video reviews from the past fortnight.</p>
+            <ul className="list">
+              {issue.watch.map((h) => (
+                <HeadlineItem key={h.url} h={h} />
               ))}
             </ul>
           </div>
@@ -248,6 +326,48 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
           <h3 className="sub">Coming up (next 12 months)</h3>
           <GigTable rows={issue.comingUp} empty="No gigs found yet for your artists in your cities." />
           <p className="key">{issue.cities.map((c) => c.name).join(", ")} only.</p>
+          {issue.picks.length > 0 && (
+            <>
+              <h3 className="sub">{issue.cities[0]?.name} picks: acclaimed albums, playing soon</h3>
+              <p className="src intro">
+                Acts playing {issue.cities[0]?.name} in the next 12 weeks with a critically acclaimed album, whether or not
+                you&apos;ve heard them.
+              </p>
+              <ul className="list">
+                {issue.picks.map((p) => (
+                  <li key={`${p.artist}-${p.date}`} className="gap">
+                    <div className="who">
+                      {p.artist}
+                      <time>
+                        {fmtGigDate(p.date)} · {p.venue}
+                      </time>
+                    </div>
+                    <span className="hl">
+                      {p.album.title}
+                      {p.album.year && <small className="muted"> ({p.album.year})</small>}
+                    </span>
+                    <div className="plays">
+                      {p.albumPlays > 0
+                        ? `You've played this album ${p.albumPlays} ${p.albumPlays === 1 ? "time" : "times"}`
+                        : p.follows
+                          ? "You haven't played this album yet"
+                          : "New to you"}
+                    </div>
+                    <ScoreLinks scores={p.album.scores} wikiUrl={p.album.wikiUrl} />
+                    <a className="dz" href={p.album.deezerUrl}>
+                      Listen on Deezer ↗
+                    </a>{" "}
+                    {p.link ? (
+                      <a className="dz" href={p.link} rel="noopener sponsored">
+                        Tickets ↗
+                      </a>
+                    ) : null}
+                    {p.soldOut && <span className="so">SOLD OUT</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       </section>
 
@@ -262,7 +382,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             </p>
           )}
           <p className="muted">
-            Some ticket links may earn a small commission. Data from Last.fm, Bandsintown, Ticketmaster and Wikipedia
+            Some ticket links may earn a small commission. Data from Last.fm, Skiddle, MusicBrainz, YouTube and Wikipedia
             (CC BY-SA).
           </p>
         </div>

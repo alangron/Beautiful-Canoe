@@ -28,9 +28,21 @@ export const FEEDS: Feed[] = [
   { name: "Kerrang!", url: "https://www.kerrang.com/feed.rss" },
 ];
 
-export type FeedItem = { title: string; url: string; source: string; publishedAt: Date };
+/**
+ * Live sessions, official-video and review channels, for the Watch section.
+ * YouTube channel feeds need no key. Feeds that fail are skipped.
+ */
+export const VIDEO_FEEDS: Feed[] = [
+  { name: "KEXP", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC3I2GFN_F8WudD_2jUZbojA" },
+  { name: "NPR Music (Tiny Desk)", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC4eYXhJI4-7wSWc8UNRwD4A" },
+  { name: "COLORS", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC2Qw1dzXDBAZPwS7zm37g8g" },
+  { name: "Audiotree", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCWjmAUHmajb1-eo5WKk_22A" },
+  { name: "theneedledrop", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCt7fwAhXDy3oNFTAzF2o8Pw" },
+];
 
-export async function readFeed(feed: Feed): Promise<FeedItem[]> {
+export type FeedItem = { title: string; url: string; source: string; publishedAt: Date; kind?: "news" | "video" };
+
+export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Promise<FeedItem[]> {
   const parser = new Parser({ timeout: 15000, headers: { "User-Agent": "BeautifulCanoe/0.1" } });
   const out = await parser.parseURL(feed.url);
   return out.items
@@ -40,6 +52,7 @@ export async function readFeed(feed: Feed): Promise<FeedItem[]> {
       url: i.link!,
       source: feed.name,
       publishedAt: new Date(i.isoDate ?? i.pubDate ?? Date.now()),
+      kind,
     }));
 }
 

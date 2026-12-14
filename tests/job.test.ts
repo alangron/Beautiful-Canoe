@@ -3,7 +3,9 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { type AnyDb, importReaderArtists, runDaily, type Sources } from "@/jobs/weekly";
+import { sendWeeklyEmails, setWeeklyEmail } from "@/jobs/email";
+import { type AnyDb, importReaderArtists, runDaily, runExtra, type Sources } from "@/jobs/weekly";
+import type { OutgoingEmail } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
 import { matchSkiddle, type SkiddleEvent } from "@/lib/gigs/skiddle";
@@ -52,9 +54,9 @@ const fake: Sources = {
     { artist: "Armand Hammer", title: "Haram", plays: 50 },
   ],
   artistAlbums: async (name) =>
-    ({ Geese: ["Getting Killed", "3D Country", "Projector"], "Armand Hammer": ["Haram", "Shrines"] })[name] ?? [],
+    ({ Geese: ["Getting Killed", "3D Country", "Projector"], "Armand Hammer": ["Haram", "Shrines"], "Big Thief": ["Capacity"] })[name] ?? [],
   acclaim: async (artist, album) => {
-    const good: Record<string, number> = { "Getting Killed": 9, "3D Country": 8.4, Shrines: 8.1, Haram: 8.5 };
+    const good: Record<string, number> = { "Getting Killed": 9, "3D Country": 8.4, Shrines: 8.1, Haram: 8.5, Capacity: 8.6, "New One": 8 };
     const score = good[album];
     return {
       wikiTitle: album,
@@ -167,6 +169,62 @@ describe("daily job and issue", () => {
     await runDaily(db, withCity, later);
     issue = (await loadIssue(db, "tok", later))!;
     expect(issue.justAnnounced.map((g) => g.artist)).toEqual(["Armand Hammer"]);
+  });
+
+  it("builds release radar, out-now reviews and the Watch section", async () => {
+    await addReader();
+    const withMore: Sources = {
+      ...fake,
+      feeds: async () => [
+        ...(await fake.feeds()),
+        { title: "Geese - Full Performance (Live on KEXP)", url: "https://youtube.com/watch?v=1", source: "KEXP", publishedAt: new Date("2026-12-02T10:00:00Z"), kind: "video" },
+      ],
+      releases: async (name) =>
+        name === "Geese"
+          ? [
+              { id: "rg1", artistKey: "geese", title: "New One", type: "Album", date: "2026-11-27" },
+              { id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" },
+              { id: "rg3", artistKey: "geese", title: "Far Off", type: "Album", date: "2027-06-01" },
+            ]
+          : [],
+    };
+    await runDaily(db, withMore, NOW);
+    const extra = await runExtra(db, withMore, NOW);
+    expect(extra.errors).toEqual([]);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.radar.map((r) => r.title)).toEqual(["Next One"]); // Far Off is beyond eight weeks
+    expect(issue.outNow.map((r) => [r.title, r.scores[0]?.text])).toEqual([["New One", "8/10"]]);
+    expect(issue.watch.map((h) => h.source)).toEqual(["KEXP"]);
+    expect(issue.sections.indie.map((h) => h.source)).not.toContain("KEXP");
+  });
+
+  it("picks acts with an acclaimed album playing the home city, followed or not", async () => {
+    await addReader();
+    const events: SkiddleEvent[] = [
+      { eventname: "Big Thief", date: "2026-12-20", link: "https://www.skiddle.com/e/9", venue: { name: "Leadmill", town: "Sheffield", latitude: "53.37", longitude: "-1.46" }, artists: [{ name: "Big Thief" }] },
+      { eventname: "Nobody Special", date: "2026-12-21", venue: { name: "Leadmill", town: "Sheffield", latitude: "53.37", longitude: "-1.46" }, artists: [{ name: "Nobody Special" }] },
+    ];
+    const withCity: Sources = { ...fake, cityGigs: async (_c, _f, _t, followed, until) => matchSkiddle(events, followed, until) };
+    await runDaily(db, withCity, NOW);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.picks.map((p) => [p.artist, p.album.title, p.follows])).toEqual([["Big Thief", "Capacity", false]]);
+    expect(issue.comingUp.map((g) => g.artist)).not.toContain("Big Thief"); // not one of the reader's artists
+  });
+
+  it("emails each subscribed reader once a week, with an unsubscribe link", async () => {
+    await addReader();
+    await runDaily(db, fake, NOW);
+    const sent: OutgoingEmail[] = [];
+    const send = async (batch: OutgoingEmail[]) => (sent.push(...batch), true);
+    expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: NOW, send })).toMatchObject({ sent: 1 });
+    expect(sent[0].subject).toBe("Beautiful Canoe #2: Geese announce UK tour");
+    expect(sent[0].html).toContain("https://bc.test/unsubscribe/tok");
+    expect(sent[0].headers?.["List-Unsubscribe"]).toBe("<https://bc.test/api/unsubscribe?token=tok>");
+    // Same week: nothing more. After unsubscribing: nothing next week either.
+    expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: NOW, send })).toMatchObject({ sent: 0 });
+    await setWeeklyEmail(db, "tok", false);
+    const nextWeek = new Date("2026-12-12T08:00:00Z");
+    expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: nextWeek, send })).toMatchObject({ sent: 0 });
   });
 
   it("returns null for an unknown token", async () => {
