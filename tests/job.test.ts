@@ -219,7 +219,7 @@ describe("daily job and issue", () => {
     const sent: OutgoingEmail[] = [];
     const send = async (batch: OutgoingEmail[]) => (sent.push(...batch), true);
     expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: NOW, send })).toMatchObject({ sent: 1 });
-    expect(sent[0].subject).toBe("Beautiful Canoe #2: Geese announce UK tour");
+    expect(sent[0].subject).toBe("Your first Beautiful Canoe: Geese announce UK tour");
     expect(sent[0].html).toContain("https://bc.test/unsubscribe/tok");
     expect(sent[0].headers?.["List-Unsubscribe"]).toBe("<https://bc.test/api/unsubscribe?token=tok>");
     // Same week: nothing more. After unsubscribing: nothing next week either.
@@ -227,6 +227,31 @@ describe("daily job and issue", () => {
     await setWeeklyEmail(db, "tok", false);
     const nextWeek = new Date("2026-12-12T08:00:00Z");
     expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: nextWeek, send })).toMatchObject({ sent: 0 });
+    await setWeeklyEmail(db, "tok", true);
+    expect(await sendWeeklyEmails(db, { site: "https://bc.test", now: nextWeek, send })).toMatchObject({ sent: 1 });
+    expect(sent.at(-1)!.subject).toBe("Beautiful Canoe #3: Geese announce UK tour");
+  });
+
+  it("sends a new reader's first issue the morning after they sign up, then only on Saturdays", async () => {
+    await db.insert(schema.readers).values({
+      email: "b@example.com",
+      lastfmUser: "someone",
+      homeCity: "sheffield",
+      token: "new",
+      createdAt: new Date("2026-12-07T20:00:00Z"), // Monday evening
+    });
+    const monday = new Date("2026-12-07T20:30:00Z");
+    await runDaily(db, fake, monday);
+    const sent: OutgoingEmail[] = [];
+    const send = async (batch: OutgoingEmail[]) => (sent.push(...batch), true);
+    const at = (iso: string) => sendWeeklyEmails(db, { site: "https://bc.test", now: new Date(iso), send });
+    expect(await at("2026-12-07T21:00:00Z")).toMatchObject({ sent: 0 }); // same day: no night run yet
+    expect(await at("2026-12-08T07:07:00Z")).toMatchObject({ sent: 1 }); // Tuesday morning: first issue
+    expect(sent[0].subject).toMatch(/^Your first Beautiful Canoe/);
+    expect(sent[0].html).toContain("Welcome to your first issue");
+    expect(await at("2026-12-10T07:07:00Z")).toMatchObject({ sent: 0 }); // Thursday: nothing
+    expect(await at("2026-12-12T07:07:00Z")).toMatchObject({ sent: 1 }); // Saturday edition
+    expect(sent[1].subject).toMatch(/^Beautiful Canoe #2/);
   });
 
   it("returns null for an unknown token", async () => {

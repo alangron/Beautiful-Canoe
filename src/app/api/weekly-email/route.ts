@@ -4,7 +4,7 @@ import { emailConfigured, siteUrl } from "@/lib/email";
 
 export const maxDuration = 300;
 
-/** Saturday morning (see vercel.json): email this week's issue to every subscribed reader. */
+/** Every morning (see vercel.json): first issues for new readers, and the weekly edition on Saturdays. */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {

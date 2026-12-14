@@ -9,7 +9,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
 import { cityByKey } from "@/lib/cities";
-import { issueLinkEmail, sendEmail, siteUrl } from "@/lib/email";
+import { issueLinkEmail, sendEmail, siteUrl, welcomeEmail } from "@/lib/email";
 import { userExists } from "@/lib/lastfm";
 
 const SignUp = z.object({
@@ -55,14 +55,13 @@ export async function signUp(form: FormData) {
     .returning({ id: schema.readers.id });
 
   await importReaderArtists(db, liveSources, reader.id, d.lastfmUser);
-  const link = `${siteUrl((await headers()).get("host"))}/issue/${token}`;
   after(async () => {
-    const mail = issueLinkEmail(link, true);
+    const mail = welcomeEmail();
     await sendEmail(email, mail.subject, mail.html, mail.text).catch((e) => console.error("welcome email failed", e));
     // Fill in tags, headlines and gigs for the new artists after the response is sent.
     await runDaily(db).catch((e) => console.error("signup job failed", e));
   });
-  redirect(`/issue/${token}?new=1`);
+  redirect("/welcome");
 }
 
 /** Emails a reader their issue link. Always gives the same answer, whether or not the email is signed up. */

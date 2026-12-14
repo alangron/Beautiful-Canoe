@@ -50,3 +50,21 @@ export function issueLinkEmail(link: string, welcome: boolean) {
 </div>`;
   return { subject, html, text };
 }
+
+/** Sent straight after sign-up: no issue yet, just what happens next. */
+export function welcomeEmail() {
+  const from = process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
+  const lines = [
+    "Thanks for signing up to Beautiful Canoe.",
+    "Tonight we read the news, releases, sessions and gig listings for the artists you listen to. Your first issue lands in your inbox tomorrow morning, then a fresh edition every Saturday morning.",
+    from ? `To make sure it doesn't end up in spam, add ${from} to your contacts.` : "",
+  ].filter(Boolean);
+  const subject = "Welcome to Beautiful Canoe";
+  const text = `${lines.join("\n\n")}\n\nIf you didn't sign up, you can ignore this email.`;
+  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;max-width:520px">
+<p style="font-family:Impact,'Anton',sans-serif;font-size:28px;letter-spacing:1px;margin:0 0 16px">BEAUTIFUL<span style="color:#d51007">/</span>CANOE</p>
+${lines.map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("\n")}
+<p style="color:#555;font-size:14px">If you didn't sign up, you can ignore this email.</p>
+</div>`;
+  return { subject, html, text };
+}
