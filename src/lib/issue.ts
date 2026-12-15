@@ -43,6 +43,7 @@ export type ReleaseRow = {
   scores: { source: string; text: string; url: string | null }[];
   wikiUrl: string | null;
   deezerUrl: string;
+  spotifyUrl: string;
 };
 /** An act playing the reader's home city soon with a critically acclaimed album, whatever the reader's plays. */
 export type Pick = {
@@ -51,7 +52,7 @@ export type Pick = {
   venue: string;
   link: string | null;
   soldOut: boolean;
-  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string };
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string };
   albumPlays: number;
   follows: boolean;
 };
@@ -89,6 +90,7 @@ export type Gap = {
   scores: { source: string; text: string; url: string | null }[];
   wikiUrl: string | null;
   deezerUrl: string;
+  spotifyUrl: string;
 };
 
 export type Headline = {
@@ -153,6 +155,10 @@ export function deezerSearch(artist: string, album: string): string {
   return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`)}/album`;
 }
 
+export function spotifySearch(artist: string, album: string): string {
+  return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${album}`)}/albums`;
+}
+
 /**
  * Well-reviewed albums by artists the reader plays a lot but has barely played:
  * under 15 plays, or under 10% of their favourite album by that artist.
@@ -191,7 +197,7 @@ export function findGaps(opts: {
       favourite: { title: fav.title, plays: fav.plays },
       scores: gap.a.scores,
       wikiUrl: gap.a.wikiUrl,
-      deezerUrl: deezerSearch(artist, gap.a.title),
+      deezerUrl: deezerSearch(artist, gap.a.title), spotifyUrl: spotifySearch(artist, gap.a.title),
     });
   }
   if (candidates.length <= GAPS_PER_ISSUE) return candidates;
@@ -329,7 +335,7 @@ export function buildIssue(input: {
     date: r.date,
     scores: r.scores,
     wikiUrl: r.wikiUrl,
-    deezerUrl: deezerSearch(nameOf(r.artistKey), r.title),
+    deezerUrl: deezerSearch(nameOf(r.artistKey), r.title), spotifyUrl: spotifySearch(nameOf(r.artistKey), r.title),
   });
   const myReleases = (input.releases ?? []).filter((r) => mine(r.artistKey));
   const radarRows = myReleases.filter((r) => r.date > today && r.date <= radarUntil).sort((a, b) => a.date.localeCompare(b.date));
@@ -361,7 +367,7 @@ export function buildIssue(input: {
         venue: g.venue,
         link: ticketLink(g.ticketUrl, rules),
         soldOut: g.soldOut,
-        album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, deezerUrl: deezerSearch(a.name, best.title) },
+        album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, deezerUrl: deezerSearch(a.name, best.title), spotifyUrl: spotifySearch(a.name, best.title) },
         albumPlays: albumPlays.get(best.key) ?? 0,
         follows: weight.has(g.artistKey),
       });
