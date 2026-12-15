@@ -77,9 +77,10 @@ function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
         ) : (
           <div className="scores muted">No review scores found yet.</div>
         ))}
-      <a className="dz" href={r.deezerUrl}>
-        Listen on Deezer ↗
-      </a>
+      <span className="listen">
+        <a className="dz" href={r.deezerUrl}>Listen on Deezer ↗</a>
+        <a className="dz" href={r.spotifyUrl}>Listen on Spotify ↗</a>
+      </span>
     </li>
   );
 }
@@ -274,9 +275,10 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
                   </div>
                   <ScoreLinks scores={g.scores} wikiUrl={null} />
-                  <a className="dz" href={g.deezerUrl}>
-                    Listen on Deezer ↗
-                  </a>
+                  <span className="listen">
+                    <a className="dz" href={g.deezerUrl}>Listen on Deezer ↗</a>
+                    <a className="dz" href={g.spotifyUrl}>Listen on Spotify ↗</a>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -348,9 +350,10 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                           : "New to you"}
                     </div>
                     <ScoreLinks scores={p.album.scores} wikiUrl={p.album.wikiUrl} />
-                    <a className="dz" href={p.album.deezerUrl}>
-                      Listen on Deezer ↗
-                    </a>{" "}
+                    <span className="listen">
+                      <a className="dz" href={p.album.deezerUrl}>Listen on Deezer ↗</a>
+                      <a className="dz" href={p.album.spotifyUrl}>Listen on Spotify ↗</a>
+                    </span>{" "}
                     {p.link ? (
                       <a className="dz" href={p.link} rel="noopener sponsored">
                         Tickets ↗

@@ -30,8 +30,8 @@ function scores(list: ScoreList, wikiUrl: string | null) {
   if (wikiUrl) parts.push(link(`${wikiUrl}#Critical_reception`, "Reviews on Wikipedia"));
   return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${parts.join(" · ")}</div>` : "";
 }
-function deezer(href: string) {
-  return `<div style="font-family:${SANS};font-size:13px;font-weight:bold;margin:4px 0">${link(href, "Listen on Deezer ↗")}</div>`;
+function deezer(href: string, spotify: string) {
+  return `<div style="font-family:${SANS};font-size:13px;font-weight:bold;margin:4px 0">${link(href, "Listen on Deezer ↗")} &nbsp;·&nbsp; ${link(spotify, "Listen on Spotify ↗")}</div>`;
 }
 function item(inner: string) {
   return `<div style="padding:10px 0;border-bottom:1px solid #ddd">${inner}</div>`;
@@ -49,7 +49,7 @@ function release(r: ReleaseRow, withReviews: boolean) {
     ? scores(r.scores, r.wikiUrl) || `<div style="font-family:${SANS};font-size:13px;color:#666">No review scores found yet.</div>`
     : "";
   return item(
-    `${who(`${r.artist} · ${day(r.date)}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}${r.type === "EP" ? " (EP)" : ""}</div>${reviews}${deezer(r.deezerUrl)}`,
+    `${who(`${r.artist} · ${day(r.date)}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}${r.type === "EP" ? " (EP)" : ""}</div>${reviews}${deezer(r.deezerUrl, r.spotifyUrl)}`,
   );
 }
 function gigTable(rows: GigRow[]) {
@@ -99,7 +99,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
       intro("Well-reviewed albums by artists you play a lot, that you've barely played."),
       ...issue.gaps.map((g) =>
         item(
-          `${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null)}${deezer(g.deezerUrl)}`,
+          `${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null)}${deezer(g.deezerUrl, g.spotifyUrl)}`,
         ),
       ),
     );
@@ -138,7 +138,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
       intro(`${home} picks: acts with an acclaimed album, playing soon`),
       ...issue.picks.map((p) =>
         item(
-          `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl)}${deezer(p.album.deezerUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
+          `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl)}${deezer(p.album.deezerUrl, p.album.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
         ),
       ),
     );
