@@ -42,9 +42,11 @@ export async function sendWeeklyEmails(
       continue;
     }
     const unsubscribeUrl = `${opts.site}/unsubscribe/${r.token}`;
+    const settingsUrl = `${opts.site}/settings/${r.token}`;
     const mail = renderIssueEmail(issue, {
       issueUrl: `${opts.site}/issue/${r.token}`,
       unsubscribeUrl,
+      settingsUrl,
       kofiUrl: process.env.KOFI_URL || undefined,
       first: !r.lastEmailedAt,
     });

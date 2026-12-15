@@ -1,6 +1,6 @@
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 
-type Links = { issueUrl: string; unsubscribeUrl: string; kofiUrl?: string; first?: boolean };
+type Links = { issueUrl: string; unsubscribeUrl: string; settingsUrl?: string; kofiUrl?: string; first?: boolean };
 type ScoreList = { source: string; text: string; url: string | null }[];
 
 const esc = (s: string) =>
@@ -149,7 +149,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     `<p style="font-family:${SANS};font-size:13px;color:#666;margin:24px 0 0">This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you. ${link(`${links.issueUrl}#artists`, "See which", "color:#666")}</p>`,
   );
   text.push("", `This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you.`);
-  text.push("", `Full issue: ${links.issueUrl}`, `Unsubscribe: ${links.unsubscribeUrl}`);
+  text.push("", `Full issue: ${links.issueUrl}`, ...(links.settingsUrl ? [`Settings: ${links.settingsUrl}`] : []), `Unsubscribe: ${links.unsubscribeUrl}`);
 
   const html = `<!doctype html><html><body style="margin:0;background:#f4f3f0"><div style="max-width:620px;margin:0 auto;background:#fff;padding:24px 22px;color:#111">
 <div style="font-family:Impact,'Anton',${SANS};font-size:44px;line-height:1;letter-spacing:1px">BEAUTIFUL<span style="color:${RED}">/</span>CANOE</div>
@@ -159,7 +159,7 @@ ${body.join("\n")}
 <p style="margin:0 0 6px">${link(links.issueUrl, "Read the full issue on the web", "color:#111;font-weight:bold")}</p>
 ${links.kofiUrl ? `<p style="margin:0 0 6px">Beautiful Canoe is free and ad-free. ${link(links.kofiUrl, "Buy me a beer")} to help keep it afloat.</p>` : ""}
 <p style="margin:0 0 6px">Some ticket links earn a small commission. Data from Last.fm, Skiddle, MusicBrainz and Wikipedia (CC BY-SA).</p>
-<p style="margin:0">You get this because you signed up at Beautiful Canoe. ${link(links.unsubscribeUrl, "Unsubscribe", "color:#666")}</p>
+<p style="margin:0">You get this because you signed up at Beautiful Canoe. ${links.settingsUrl ? `${link(links.settingsUrl, "Settings", "color:#666")} · ` : ""}${link(links.unsubscribeUrl, "Unsubscribe", "color:#666")}</p>
 </div></div></body></html>`;
   return { subject, html, text: text.join("\n") };
 }

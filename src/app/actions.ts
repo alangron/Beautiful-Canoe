@@ -89,3 +89,37 @@ export async function setSubscription(form: FormData) {
   if (!token || !(await setWeeklyEmail(getDb(), token, on))) redirect("/");
   redirect(`/unsubscribe/${token}?done=${on ? "on" : "off"}`);
 }
+
+const Settings = z.object({
+  token: z.string().min(1).max(100),
+  homeCity: z.string().refine((k) => !!cityByKey(k)),
+  city2: z.string().optional(),
+  city3: z.string().optional(),
+  hideKids: z.string().optional(),
+  weeklyEmail: z.string().optional(),
+});
+
+/** Saves a reader's cities, kids filter and email choice. New cities are searched for gigs on the next nightly run. */
+export async function saveSettings(form: FormData) {
+  const parsed = Settings.safeParse(Object.fromEntries(form));
+  if (!parsed.success) redirect("/");
+  const { token, homeCity, city2, city3, hideKids, weeklyEmail } = parsed.data;
+  const other = (k?: string) => (k && cityByKey(k) && k !== homeCity ? k : null);
+  const second = other(city2);
+  const third = other(city3) === second ? null : other(city3);
+  const done = await getDb()
+    .update(schema.readers)
+    .set({ homeCity, city2: second, city3: third, hideKids: !!hideKids, weeklyEmail: !!weeklyEmail })
+    .where(eq(schema.readers.token, token))
+    .returning({ id: schema.readers.id });
+  if (!done.length) redirect("/");
+  redirect(`/settings/${token}?saved=1`);
+}
+
+/** Deletes a reader and, by cascade, their artists and albums. Shared data (artists, gigs, news) is not personal and stays. */
+export async function deleteAccount(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  if (!token || form.get("confirm") !== "yes") redirect(token ? `/settings/${token}` : "/");
+  await getDb().delete(schema.readers).where(eq(schema.readers.token, token));
+  redirect("/?deleted=1");
+}

@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { CITIES } from "@/lib/cities";
+import { CitySelect } from "./city-select";
 import { emailConfigured } from "@/lib/email";
 import { resendLink, signUp } from "./actions";
 
@@ -9,21 +9,9 @@ const ERRORS: Record<string, string> = {
   exists: "That email already has an issue.",
 };
 
-function CitySelect({ name, required }: { name: string; required?: boolean }) {
-  return (
-    <select name={name} required={required} defaultValue="">
-      <option value="">{required ? "Choose a city" : "None"}</option>
-      {CITIES.map((c) => (
-        <option key={c.key} value={c.key}>
-          {c.name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 async function ErrorNote({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
-  const { error, sent } = await searchParams;
+  const { error, sent, deleted } = await searchParams;
+  if (deleted === "1") return <p className="notice">Your account and everything we stored about you has been deleted.</p>;
   if (sent === "1") {
     return <p className="notice">If that email has an issue, we&apos;ve sent its link. Check your inbox, and your spam folder.</p>;
   }
@@ -94,6 +82,11 @@ export default function Home({ searchParams }: PageProps<"/">) {
             <label>
               Last.fm username
               <input name="lastfmUser" required autoComplete="off" />
+              <span className="hint">
+                Use Spotify? Make a free <a href="https://www.last.fm/join">Last.fm account</a>, then connect Spotify in{" "}
+                <a href="https://www.last.fm/settings/applications">Last.fm settings, under Applications</a>. Everything you
+                play is recorded from then on. Your first issue fills out as your history builds.
+              </span>
             </label>
             <label>
               Home city
@@ -112,6 +105,9 @@ export default function Home({ searchParams }: PageProps<"/">) {
             </label>
             <button type="submit">Make my magazine</button>
           </form>
+          <p className="src">
+            <a href="/privacy">Privacy: what we store and how to delete it</a>
+          </p>
         </div>
       </section>
     </>
