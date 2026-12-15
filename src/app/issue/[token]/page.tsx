@@ -406,6 +406,9 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             Some ticket links may earn a small commission. Data from Last.fm, Skiddle, MusicBrainz, YouTube and Wikipedia
             (CC BY-SA).
           </p>
+          <p className="muted">
+            <a href={`/settings/${token}`}>Settings: cities, emails, delete account</a> · <a href="/privacy">Privacy</a>
+          </p>
         </div>
       </footer>
     </>
