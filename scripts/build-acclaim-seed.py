@@ -1,7 +1,7 @@
 """Builds data/acclaim-seed.json from two public datasets, keeping acclaimed albums only.
 
 - Pitchfork: github.com/moussmo/pitchfork-album-reviews-dataset (26k reviews, 1999 to April 2024).
-  Kept: Best New Music, or a score of 8.0 or more.
+  Kept: Best New Music, or a score of 7.5 or more.
 - The Needle Drop: github.com/jaxonmcneil/the-needledrop, all_needledrop_ratings.csv.
   Kept: a score of 8 or more, or CLASSIC.
 
@@ -18,7 +18,7 @@ for r in csv.DictReader(open(pf_path, encoding="utf-8")):
     except ValueError:
         continue
     bnm = r["best_new_music"].strip() in ("1", "True", "true")
-    if not (bnm or score >= 8.0):
+    if not (bnm or score >= 7.5):
         continue
     year = r.get("review_date_year") or (r.get("release_year") or "").split(".")[0]
     rows.append([r["artist"].strip(), r["album_name"].strip(), int(year) if year and year.isdigit() else None,
