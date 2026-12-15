@@ -5,7 +5,7 @@ import { parseBandsintown } from "@/lib/gigs/bandsintown";
 import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { mergeTopArtists } from "@/lib/lastfm";
-import { parseReleaseGroups } from "@/lib/musicbrainz";
+import { artistReleases, parseReleaseGroups } from "@/lib/musicbrainz";
 import { cleanSummary, makeMatcher } from "@/lib/news";
 import { parseRules, ticketLink } from "@/lib/tickets";
 import { artistKey } from "@/lib/text";
@@ -185,5 +185,19 @@ describe("feed summaries", () => {
     const out = cleanSummary("word ".repeat(100))!;
     expect(out.length).toBeLessThanOrEqual(241);
     expect(out.endsWith("word\u2026")).toBe(true);
+  });
+});
+
+describe("MusicBrainz retries", () => {
+  it("backs off and retries when MusicBrainz says 503", async () => {
+    let calls = 0;
+    const f = (async () => {
+      calls++;
+      return calls === 1
+        ? new Response("slow down", { status: 503, headers: { "retry-after": "0.01" } })
+        : Response.json({ "release-groups": [] });
+    }) as unknown as typeof fetch;
+    expect(await artistReleases("Geese", "2026-12-01", "2027-01-31", f)).toEqual([]);
+    expect(calls).toBe(2);
   });
 });

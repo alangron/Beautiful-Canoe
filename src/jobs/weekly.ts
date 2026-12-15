@@ -34,7 +34,14 @@ export type Sources = {
   feeds: () => Promise<FeedItem[]>;
   gigs: (name: string) => Promise<FoundGig[]>;
   /** Gigs in one city between two dates for any of the given artists (key → name). Optional: city-wide sources. */
-  cityGigs?: (city: City, from: string, to: string, followed: Map<string, string>, allActsUntil?: string) => Promise<FoundGig[]>;
+  cityGigs?: (
+    city: City,
+    from: string,
+    to: string,
+    followed: Map<string, string>,
+    allActsUntil?: string,
+    stats?: Record<string, number>,
+  ) => Promise<FoundGig[]>;
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
@@ -58,14 +65,20 @@ export const liveSources: Sources = {
     const [bit, tm] = await Promise.allSettled([bandsintownGigs(name), ticketmasterGigs(name)]);
     return [...(bit.status === "fulfilled" ? bit.value : []), ...(tm.status === "fulfilled" ? tm.value : [])];
   },
-  cityGigs: async (city, from, to, followed, allActsUntil) =>
-    matchSkiddle(await skiddleCityEvents(city, from, to), followed, allActsUntil),
+  cityGigs: async (city, from, to, followed, allActsUntil, stats) => {
+    const events = await skiddleCityEvents(city, from, to);
+    if (stats) {
+      stats.events = events.length;
+      stats.withArtists = events.filter((e) => (e.artists ?? []).length > 0).length;
+    }
+    return matchSkiddle(events, followed, allActsUntil);
+  },
   topAlbums: (user) => userTopAlbums(user),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.
   releases: async (name, from, to) => {
-    await sleep(1100);
+    await sleep(1500);
     return artistReleases(name, from, to);
   },
 };
@@ -110,7 +123,20 @@ export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArt
  * 5. For Gaps: list each artist's main albums and look up their reviews on Wikipedia.
  */
 export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_LIMITS) {
-  const report = { readers: 0, tagged: 0, articles: 0, gigArtists: 0, cities: 0, gigs: 0, albumsChecked: 0, errors: [] as string[] };
+  const report = {
+    readers: 0,
+    tagged: 0,
+    articles: 0,
+    videos: 0,
+    feedItems: 0,
+    feedVideos: 0,
+    gigArtists: 0,
+    cities: 0,
+    gigs: 0,
+    albumsChecked: 0,
+    cityStats: {} as Record<string, Record<string, number>>,
+    errors: [] as string[],
+  };
   const weekAgo = new Date(now.getTime() - 7 * DAY);
   const saveGig = ({ artistName: _name, ...g }: FoundGig, seenAt: Date, firstSeenAt: Date = seenAt) =>
     db
@@ -172,6 +198,9 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .where(inArray(artists.key, followed));
   const match = makeMatcher(known);
   const items = await src.feeds();
+  // How many items the feeds returned, so an empty Watch section can be told apart from a blocked feed.
+  report.feedItems = items.filter((i) => i.kind !== "video").length;
+  report.feedVideos = items.filter((i) => i.kind === "video").length;
   const since = now.getTime() - 14 * DAY;
   for (const item of items) {
     if (item.publishedAt.getTime() < since) continue;
@@ -181,7 +210,8 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       .insert(articles)
       .values({ ...item, artistKeys: keys })
       .onConflictDoUpdate({ target: articles.url, set: { artistKeys: keys, title: item.title, summary: item.summary ?? null } });
-    report.articles++;
+    if (item.kind === "video") report.videos++;
+    else report.articles++;
   }
 
   const due = await db
@@ -221,7 +251,11 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       const city = cityByKey(key);
       if (!city) continue;
       try {
-        const found = dedupe(await src.cityGigs(city, from, to, byKey, homeCities.has(key) ? picksUntil : undefined));
+        const stats: Record<string, number> = {};
+        const found = dedupe(await src.cityGigs(city, from, to, byKey, homeCities.has(key) ? picksUntil : undefined, stats));
+        stats.followedGigs = found.filter((g) => byKey.has(g.artistKey)).length;
+        stats.pickGigs = found.length - stats.followedGigs;
+        report.cityStats[key] = stats;
         if (!found.length) continue;
         // Acts new to us (hometown picks) get an artist row, so their albums and reviews are looked up.
         const newActs = found.filter((g) => !byKey.has(g.artistKey) && g.artistName);
@@ -342,6 +376,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
     .where(and(inArray(artists.key, followed), or(isNull(artists.releasesAt), lt(artists.releasesAt, new Date(now.getTime() - 6 * DAY)))))
     .orderBy(sql`${artists.releasesAt} asc nulls first`)
     .limit(limits.releaseArtists);
+  let streak = 0;
   for (const a of due) {
     try {
       const found = await src.releases(a.name, from, to);
@@ -354,8 +389,14 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
       }
       await db.update(artists).set({ releasesAt: now }).where(eq(artists.key, a.key));
       report.releaseArtists++;
+      streak = 0;
     } catch (e) {
       report.errors.push(`releases ${a.name}: ${(e as Error).message}`);
+      // MusicBrainz is refusing us: stop for today rather than hammer it (unchecked artists go first tomorrow).
+      if (++streak >= 3) {
+        report.errors.push("releases: stopped after 3 failures in a row");
+        break;
+      }
     }
   }
 
