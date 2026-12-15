@@ -149,3 +149,28 @@ export const jobRuns = pgTable("job_runs", {
   ranAt: timestamp("ran_at", { withTimezone: true }).notNull(),
   report: jsonb("report").$type<Record<string, unknown>>().notNull(),
 });
+
+/** Album reviews and editors' picks from music sites' feeds, read nightly and backfilled from their archives. */
+export const reviews = pgTable(
+  "reviews",
+  {
+    url: text("url").primaryKey(),
+    outlet: text("outlet").notNull(),
+    artistKey: text("artist_key").notNull(),
+    artist: text("artist").notNull(),
+    album: text("album").notNull(),
+    /** A pick label such as "Album of the Week", or null for an ordinary review. */
+    pick: text("pick"),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("reviews_artist_idx").on(t.artistKey)],
+);
+
+/** How far back each review source's archive has been read. */
+export const reviewBackfill = pgTable("review_backfill", {
+  source: text("source").primaryKey(),
+  nextPage: integer("next_page").notNull().default(2),
+  done: boolean("done").notNull().default(false),
+  oldest: timestamp("oldest", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
