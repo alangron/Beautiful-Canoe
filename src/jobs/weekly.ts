@@ -445,9 +445,9 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
 }
 
 export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number; similar?: number };
-export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150, similar: 200 };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150, similar: 300 };
 /** "If you like X" uses each reader's top SIMILAR_TOP_ARTISTS artists. */
-export const SIMILAR_TOP_ARTISTS = 30;
+export const SIMILAR_TOP_ARTISTS = 100;
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
@@ -564,7 +564,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
           .from(artists)
           .where(and(inArray(artists.key, [...tops]), or(isNull(artists.similarAt), lt(artists.similarAt, new Date(now.getTime() - 30 * DAY)))))
           .orderBy(sql`${artists.similarAt} asc nulls first`)
-          .limit(limits.similar ?? 200)
+          .limit(limits.similar ?? 300)
       : [];
     for (const a of due) {
       try {
