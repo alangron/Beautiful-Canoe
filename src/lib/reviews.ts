@@ -19,6 +19,9 @@ export const REVIEW_SOURCES: ReviewSource[] = [
   { id: "treble", name: "Treble", url: "https://www.treblezine.com/category/reviews/feed/", archive: true },
   { id: "loudandquiet", name: "Loud and Quiet", url: "https://www.loudandquiet.com/category/reviews/feed/", archive: true },
   { id: "popmatters", name: "PopMatters", url: "https://www.popmatters.com/category/music-reviews/feed", archive: true },
+  { id: "uncut", name: "Uncut", url: "https://www.uncut.co.uk/reviews/album/feed/", archive: true },
+  { id: "bpm", name: "Beats Per Minute", url: "https://beatsperminute.com/category/reviews/feed/", archive: true },
+  { id: "giittv", name: "God Is In The TV", url: "https://www.godisinthetvzine.co.uk/category/reviews/albums/feed/", archive: true },
 ];
 
 /** Years of archive to backfill. */
@@ -41,6 +44,13 @@ export function parseReviewTitle(raw: string): { artist: string; album: string }
     .replace(/&#8217;/g, "’")
     .trim();
   t = t.replace(/^(album review|album of the week|lp review|review|reissue of the week)\s*:\s*/i, "");
+  // Uncut: "Artist's Album reviewed: blurb" / "Artist's Album reviewed – blurb"
+  const uncut = t.match(/^(.+?)[’']s (.+?) reviewed(?:\s*[:–—-]|$)/);
+  if (uncut) {
+    const artist = uncut[1].trim();
+    const album = uncut[2].trim();
+    return artist && album && artist.length <= 80 && album.length <= 120 ? { artist, album } : null;
+  }
   t = t.replace(/\s*[|·]\s*(album )?review$/i, "").replace(/\s+(album )?review$/i, "").trim();
   if (NOT_ALBUM.test(t)) return null;
   const parts = t.split(DASH);
@@ -49,6 +59,7 @@ export function parseReviewTitle(raw: string): { artist: string; album: string }
   let album = parts[1].trim();
   if (/^["“‘'].*["”’']$/.test(album)) return null; // a song in quotes
   album = album.replace(/^[‘'"“]|[’'"”]$/g, "").trim();
+  album = album.replace(/\s*\((?:self[- ]released|[^()]*(?:records|recordings|music|label|ltd)[^()]*)\)$/i, "").trim();
   if (!artist || !album || artist.length > 80 || album.length > 120) return null;
   return { artist, album };
 }
