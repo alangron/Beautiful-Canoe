@@ -43,6 +43,13 @@
       "when": 1797319381876,
       "tag": "0005_review_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797702174082,
+      "tag": "0006_city_searches",
+      "breakpoints": true
     }
   ]
 }

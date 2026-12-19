@@ -174,3 +174,14 @@ export const reviewBackfill = pgTable("review_backfill", {
   oldest: timestamp("oldest", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** When a weekly city-wide gig source (JamBase) last searched a city, to stay inside its monthly call limit. */
+export const citySearches = pgTable(
+  "city_searches",
+  {
+    source: text("source").notNull(),
+    cityKey: text("city_key").notNull(),
+    searchedAt: timestamp("searched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.cityKey] })],
+);

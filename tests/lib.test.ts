@@ -201,3 +201,23 @@ describe("MusicBrainz retries", () => {
     expect(calls).toBe(2);
   });
 });
+
+import { bestTicketUrl, matchJamBase } from "@/lib/gigs/jambase";
+
+describe("matchJamBase", () => {
+  const loc = { name: "Foundry", geo: { latitude: 53.38, longitude: -1.48 }, address: { addressLocality: "Sheffield", addressCountry: { identifier: "GB" } } };
+  it("skips cancelled shows, matches followed acts, and adds everyone for hometown picks", () => {
+    const events = [
+      { startDate: "2027-01-29T19:00:00", eventStatus: "cancelled", location: loc, performer: [{ name: "Geese" }] },
+      { startDate: "2027-01-30T19:00:00", eventStatus: "scheduled", location: loc, performer: [{ name: "Geese" }, { name: "Modern Woman" }] },
+    ];
+    const followed = new Map([["geese", "Geese"]]);
+    expect(matchJamBase(events, followed).map((g) => g.artistKey)).toEqual(["geese"]);
+    const all = matchJamBase(events, followed, "2027-02-01");
+    expect(all).toHaveLength(2);
+    expect(all[1].artistName).toBe("Modern Woman");
+  });
+  it("never links to resale sites", () => {
+    expect(bestTicketUrl({ url: "https://www.jambase.com/show/x", offers: [{ url: "https://viagogo/x", category: "ticketingLinkPrimary", seller: { identifier: "viagogo" } }] })).toBe("https://www.jambase.com/show/x");
+  });
+});

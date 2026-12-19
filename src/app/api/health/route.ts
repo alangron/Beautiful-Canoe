@@ -13,6 +13,7 @@ export async function GET(request: Request) {
     LASTFM_API_KEY: Boolean(process.env.LASTFM_API_KEY),
     CRON_SECRET: Boolean(process.env.CRON_SECRET),
     SKIDDLE_API_KEY: Boolean(process.env.SKIDDLE_API_KEY),
+    JAMBASE_API_KEY: Boolean(process.env.JAMBASE_API_KEY),
     RESEND_API_KEY: Boolean(process.env.RESEND_API_KEY),
     EMAIL_FROM: Boolean(process.env.EMAIL_FROM),
     SITE_URL: Boolean(process.env.SITE_URL),

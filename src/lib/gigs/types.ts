@@ -9,7 +9,7 @@ export type FoundGig = {
   lineup: string[];
   ticketUrl: string | null;
   soldOut: boolean;
-  source: "bandsintown" | "ticketmaster" | "skiddle";
+  source: "bandsintown" | "ticketmaster" | "skiddle" | "jambase";
   /** The act's name as billed, when the artist may be new to us (hometown picks). */
   artistName?: string;
 };
