@@ -1,5 +1,6 @@
 import { type City, cityByKey, matchCity } from "./cities";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
+import { artistKey } from "./text";
 import { type AffiliateRule, ticketLink } from "./tickets";
 
 export type IssueReader = {
@@ -26,6 +27,7 @@ export type IssueArticle = {
   artistKeys: string[];
   kind?: string;
   summary?: string | null;
+  imageUrl?: string | null;
 };
 export type IssueRelease = {
   artistKey: string;
@@ -44,6 +46,7 @@ export type ReleaseRow = {
   wikiUrl: string | null;
   deezerUrl: string;
   spotifyUrl: string;
+  cover?: string | null;
 };
 /** An act playing the reader's home city soon with a critically acclaimed album, whatever the reader's plays. */
 export type Pick = {
@@ -52,7 +55,7 @@ export type Pick = {
   venue: string;
   link: string | null;
   soldOut: boolean;
-  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string };
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
   albumPlays: number;
   follows: boolean;
 };
@@ -71,6 +74,45 @@ export type IssueGig = {
 };
 
 export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number };
+const STOP = new Set(
+  "a an and the of to in on at for with by from as is are be his her their its new first after over off up out into this that it watch listen hear video share shares shared announce announces announced".split(" "),
+);
+const words = (t: string) =>
+  new Set(
+    t
+      .toLowerCase()
+      .replace(/[\u2018\u2019']s\b/g, "")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 2 && !STOP.has(w)),
+  );
+
+/**
+ * One item per story: headlines about the same lead artist within three days whose words mostly overlap
+ * are merged, keeping the one with a summary (else the earliest) and linking the others as "also".
+ */
+export function mergeSameStory(heads: Headline[]): Headline[] {
+  const ordered = [...heads].sort((a, b) => Number(!!b.summary) - Number(!!a.summary) || a.date.getTime() - b.date.getTime());
+  const out: (Headline & { w: Set<string> })[] = [];
+  for (const h of ordered) {
+    const w = words(h.title);
+    const same = out.find((o) => {
+      if (o.artistKeys[0] !== h.artistKeys[0] || Math.abs(o.date.getTime() - h.date.getTime()) > 3 * DAY) return false;
+      const shared = [...w].filter((x) => o.w.has(x)).length;
+      const fewest = Math.min(w.size, o.w.size);
+      return fewest >= 2 && shared >= Math.min(3, fewest) && shared / fewest >= 0.5;
+    });
+    if (same) {
+      if (same.source !== h.source) same.also = [...(same.also ?? []), { source: h.source, url: h.url }];
+      same.image ??= h.image;
+    } else out.push({ ...h, w });
+  }
+  return out.map((h) => {
+    const { w, ...rest } = h;
+    void w;
+    return rest;
+  });
+}
+
 /** Compilations, live albums, box sets and soundtracks: not where to start with an act. */
 export function notAnAlbum(title: string): boolean {
   return /greatest hits|best of|\blive (at|in|from|[0-9])|\blive$|anthology|collection|sessions|volumes|box set|b-sides|rarities|demos|singles|soundtrack|\bost\b|1[0-9]{3}\s*[-–]\s*[0-9]|[0-9]{2}\s*[-–]\s*[’']?[0-9]{2}/i.test(title);
@@ -100,6 +142,7 @@ export type Gap = {
   wikiUrl: string | null;
   deezerUrl: string;
   spotifyUrl: string;
+  cover?: string | null;
 };
 
 export type Headline = {
@@ -111,6 +154,10 @@ export type Headline = {
   date: Date;
   /** The outlet's own standfirst from its feed, trimmed. */
   summary: string | null;
+  /** A picture from the outlet's feed, if it had one. */
+  image?: string | null;
+  /** The same story from other outlets. */
+  also?: { source: string; url: string }[];
 };
 export type GigRow = {
   date: string;
@@ -154,10 +201,10 @@ export const GIG_HORIZON_DAYS = 365;
 export const GAP_TOP_ARTISTS = 40;
 export const GAP_MIN_TOP_PLAYS = 30;
 export const GAPS_PER_ISSUE = 5;
-export const RADAR_DAYS = 56;
+export const RADAR_DAYS = 365;
 export const OUT_NOW_DAYS = 14;
 export const WATCH_DAYS = 14;
-export const PICKS_DAYS = 84;
+export const PICKS_DAYS = 182;
 export const PICKS_PER_ISSUE = 8;
 
 export function deezerSearch(artist: string, album: string): string {
@@ -166,6 +213,42 @@ export function deezerSearch(artist: string, album: string): string {
 
 export function spotifySearch(artist: string, album: string): string {
   return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${album}`)}/albums`;
+}
+
+/** Album cover and real Deezer page found by the nightly job, keyed by coverKey(artist, title). */
+export type Covers = Map<string, { coverUrl: string | null; deezerUrl: string | null }>;
+
+export function coverKey(artist: string, title: string): string {
+  return `${artistKey(artist)}|${artistKey(title.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "))}`;
+}
+
+/** Every album an issue shows with a listen link: out now, radar, gaps and picks. */
+export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
+  return [
+    ...issue.outNow.map((r) => ({ artist: r.artist, title: r.title })),
+    ...issue.radar.map((r) => ({ artist: r.artist, title: r.title })),
+    ...issue.gaps.map((g) => ({ artist: g.artist, title: g.title })),
+    ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
+  ];
+}
+
+/** Adds covers and real Deezer links found by the nightly job. */
+export function attachCovers(issue: Issue, covers: Covers): Issue {
+  if (!covers.size) return issue;
+  const row = <T extends { artist: string; title: string }>(r: T) => ({ ...r, ...albumLinks(covers, r.artist, r.title) });
+  return {
+    ...issue,
+    outNow: issue.outNow.map(row),
+    radar: issue.radar.map(row),
+    gaps: issue.gaps.map(row),
+    picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
+  };
+}
+
+/** Listen links and cover for an album: Deezer's real album page when known, else a search. */
+export function albumLinks(covers: Covers | undefined, artist: string, title: string) {
+  const c = covers?.get(coverKey(artist, title));
+  return { deezerUrl: c?.deezerUrl ?? deezerSearch(artist, title), spotifyUrl: spotifySearch(artist, title), cover: c?.coverUrl ?? null };
 }
 
 /**
@@ -179,6 +262,7 @@ export function findGaps(opts: {
   nameOf: (key: string) => string;
   readerAlbums: IssueReaderAlbum[];
   albums: IssueAlbum[];
+  covers?: Covers;
 }): Gap[] {
   const byArtist = new Map<string, IssueReaderAlbum[]>();
   for (const ra of opts.readerAlbums) {
@@ -206,7 +290,7 @@ export function findGaps(opts: {
       favourite: { title: fav.title, plays: fav.plays },
       scores: gap.a.scores,
       wikiUrl: gap.a.wikiUrl,
-      deezerUrl: deezerSearch(artist, gap.a.title), spotifyUrl: spotifySearch(artist, gap.a.title),
+      ...albumLinks(opts.covers, artist, gap.a.title),
     });
   }
   if (candidates.length <= GAPS_PER_ISSUE) return candidates;
@@ -233,6 +317,7 @@ export function buildIssue(input: {
   /** Gigs near the home city by any act (for picks), and those acts' artist rows. */
   homeGigs?: IssueGig[];
   pickArtists?: IssueArtist[];
+  covers?: Covers;
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -279,7 +364,7 @@ export function buildIssue(input: {
     if (reader.hideKids && isXmasHeadline(art.title)) continue;
     const keys = art.artistKeys.filter(mine).sort((a, b) => weight.get(b)! - weight.get(a)!);
     if (!keys.length) continue;
-    const h: Headline = {
+    all.push({
       artistKeys: keys,
       artists: keys.map(nameOf),
       title: art.title,
@@ -287,19 +372,24 @@ export function buildIssue(input: {
       source: art.source,
       date: art.publishedAt,
       summary: art.summary ?? null,
-    };
-    const sk = sectionKeyFor(keys[0]);
-    byGenre.set(sk, [...(byGenre.get(sk) ?? []), h]);
-    all.push(h);
+      image: art.imageUrl ?? null,
+    });
     keys.forEach((k) => covered.add(k));
+  }
+  const stories = mergeSameStory(all);
+
+  // Lead story: the headline about the reader's most-played artist, newest first on ties. It isn't repeated below.
+  const topWeight = (h: Headline) => weight.get(h.artistKeys[0]) ?? 0;
+  const lead = [...stories].sort((a, b) => topWeight(b) - topWeight(a) || b.date.getTime() - a.date.getTime())[0] ?? null;
+  for (const h of stories) {
+    if (h === lead) continue;
+    const sk = sectionKeyFor(h.artistKeys[0]);
+    byGenre.set(sk, [...(byGenre.get(sk) ?? []), h]);
   }
   const sections: IssueSection[] = [...plan.sections, MORE_SECTION]
     .map((sec) => ({ ...sec, items: (byGenre.get(sec.key) ?? []).sort((a, b) => b.date.getTime() - a.date.getTime()) }))
     .filter((sec) => sec.items.length);
 
-  // Lead story: the headline about the reader's most-played artist, newest first on ties.
-  const topWeight = (h: Headline) => weight.get(h.artistKeys[0]) ?? 0;
-  const lead = [...all].sort((a, b) => topWeight(b) - topWeight(a) || b.date.getTime() - a.date.getTime())[0] ?? null;
 
   // Gigs in the reader's cities over the next year.
   const cities = [reader.homeCity, reader.city2, reader.city3]
@@ -344,7 +434,7 @@ export function buildIssue(input: {
     date: r.date,
     scores: r.scores,
     wikiUrl: r.wikiUrl,
-    deezerUrl: deezerSearch(nameOf(r.artistKey), r.title), spotifyUrl: spotifySearch(nameOf(r.artistKey), r.title),
+    ...albumLinks(input.covers, nameOf(r.artistKey), r.title),
   });
   const myReleases = (input.releases ?? []).filter((r) => mine(r.artistKey));
   const radarRows = myReleases.filter((r) => r.date > today && r.date <= radarUntil).sort((a, b) => a.date.localeCompare(b.date));
@@ -376,7 +466,7 @@ export function buildIssue(input: {
         venue: g.venue,
         link: ticketLink(g.ticketUrl, rules),
         soldOut: g.soldOut,
-        album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, deezerUrl: deezerSearch(a.name, best.title), spotifyUrl: spotifySearch(a.name, best.title) },
+        album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, ...albumLinks(input.covers, a.name, best.title) },
         albumPlays: albumPlays.get(best.key) ?? 0,
         follows: weight.has(g.artistKey),
       });
@@ -407,6 +497,7 @@ export function buildIssue(input: {
       total: input.readerArtists.length,
     },
     gaps: findGaps({
+      covers: input.covers,
       number,
       rankedArtistKeys: ranked,
       nameOf,
