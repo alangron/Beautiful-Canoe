@@ -102,6 +102,9 @@ export const artists = pgTable("artists", {
   albumsAt: timestamp("albums_at", { withTimezone: true }),
   /** When MusicBrainz was last asked for this artist's recent and upcoming releases. */
   releasesAt: timestamp("releases_at", { withTimezone: true }),
+  /** Last.fm's similar artists, for "If you like X" gig picks: artist keys with a 0–1 match. */
+  similar: jsonb("similar").$type<{ key: string; match: number }[]>().notNull().default([]),
+  similarAt: timestamp("similar_at", { withTimezone: true }),
 });
 
 /** An album or EP out recently or due soon (MusicBrainz release group), with its early reviews. */
