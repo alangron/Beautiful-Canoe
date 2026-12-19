@@ -52,6 +52,8 @@ export type Sources = {
   /** A slower city-wide source with a monthly call limit (JamBase), searched once a week per city. Optional. */
   weeklyCityGigs?: Sources["cityGigs"];
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
+  /** Album plays in the last 12 months, for "Loved, lately untouched". Optional so old tests keep working. */
+  topAlbumsYear?: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
   /** An album's cover and Deezer page. Optional (Deezer). */
@@ -95,6 +97,7 @@ export const liveSources: Sources = {
     return deezerAlbum(artist, title);
   },
   topAlbums: (user) => userTopAlbums(user),
+  topAlbumsYear: (user) => userTopAlbums(user, fetch, "12month"),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.
@@ -116,12 +119,18 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
   await db.insert(readerArtists).values(top.map((a) => ({ readerId, artistKey: a.key, weight: a.weight })));
 
   // Album plays, for Gaps. Editions of the same album are summed.
-  const plays = new Map<string, { albumKey: string; artistKey: string; title: string; plays: number }>();
+  const plays = new Map<string, { albumKey: string; artistKey: string; artistName: string; title: string; plays: number; recentPlays: number }>();
   for (const a of await src.topAlbums(lastfmUser)) {
     const key = albumKey(a.artist, a.title);
     const cur = plays.get(key);
     if (cur) cur.plays += a.plays;
-    else plays.set(key, { albumKey: key, artistKey: key.split("|")[0], title: a.title, plays: a.plays });
+    else plays.set(key, { albumKey: key, artistKey: key.split("|")[0], artistName: a.artist, title: a.title, plays: a.plays, recentPlays: 0 });
+  }
+  // Last 12 months, for "Loved, lately untouched". A failure here only costs that section.
+  const recent = src.topAlbumsYear ? await src.topAlbumsYear(lastfmUser).catch(() => []) : [];
+  for (const a of recent) {
+    const cur = plays.get(albumKey(a.artist, a.title));
+    if (cur) cur.recentPlays += a.plays;
   }
   await db.delete(readerAlbums).where(eq(readerAlbums.readerId, readerId));
   const rows = [...plays.values()].map((p) => ({ readerId, ...p }));

@@ -282,6 +282,35 @@ describe("daily job and issue", () => {
     expect(issue.comingUp.map((g) => g.artist)).not.toContain("Big Thief"); // not one of the reader's artists
   });
 
+  it("lists gigs the reader is going to under Your tickets", async () => {
+    await addReader();
+    const events: SkiddleEvent[] = [
+      { eventname: "Big Thief", date: "2026-12-20", link: "https://www.skiddle.com/e/9", venue: { name: "Leadmill", town: "Sheffield", latitude: "53.37", longitude: "-1.46" }, artists: [{ name: "Big Thief" }] },
+    ];
+    await runDaily(db, { ...fake, cityGigs: async (_c, _f, _t, followed, until) => matchSkiddle(events, followed, until) }, NOW);
+    let issue = (await loadIssue(db, "tok", NOW))!;
+    const pick = issue.picks.find((p) => p.artist === "Big Thief")!;
+    expect(pick.going).toBe(false);
+    expect(issue.yourTickets).toEqual([]);
+    const [reader] = await db.select().from(schema.readers);
+    await db.insert(schema.readerGigs).values({ readerId: reader.id, gigId: pick.gigId });
+    issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.picks.find((p) => p.artist === "Big Thief")!.going).toBe(true);
+    expect(issue.yourTickets.map((t) => [t.artist, t.venue, t.city])).toEqual([["Big Thief", "Leadmill", "Sheffield"]]);
+  });
+
+  it("finds loved albums the reader hasn't played this year", async () => {
+    await addReader();
+    // No 12-month data yet: no section.
+    await runDaily(db, fake, NOW);
+    expect((await loadIssue(db, "tok", NOW))!.rediscover).toEqual([]);
+    await db.update(schema.readers).set({ artistsImportedAt: null });
+    const withYear: Sources = { ...fake, topAlbumsYear: async () => [{ artist: "Geese", title: "Getting Killed", plays: 90 }] };
+    await runDaily(db, withYear, NOW);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.rediscover.map((r) => [r.artist, r.title, r.plays, r.recentPlays])).toEqual([["Armand Hammer", "Haram", 50, 0]]);
+  });
+
   it("emails each subscribed reader once a week, with an unsubscribe link", async () => {
     await addReader();
     await runDaily(db, fake, NOW);

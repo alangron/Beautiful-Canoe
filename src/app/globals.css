@@ -101,3 +101,16 @@ a.logo { text-decoration: none; color: inherit; }
 .leadpic { width: 100%; max-height: 420px; object-fit: cover; display: block; margin: 6px 0 12px; background: var(--soft); }
 .cover-art { width: 96px; height: 96px; object-fit: cover; float: right; margin: 0 0 8px 12px; background: var(--soft); }
 .list li.gap { display: flow-root; }
+/* Your tickets and "I'm going" */
+.tickets .stubs { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 15px; line-height: 1.35; }
+.tickets .stubs .d { display: block; font-weight: 800; }
+.goingform { display: inline-block; margin-left: 8px; }
+.going { font: 700 12px "Libre Franklin", sans-serif; border: 1.5px solid var(--ink); background: transparent; color: var(--ink); padding: 2px 8px; cursor: pointer; }
+.going:hover { background: var(--ink); color: var(--bg); }
+.going.on { background: var(--red); border-color: var(--red); color: #fff; }
+.have { font: 800 11px "Libre Franklin", sans-serif; background: var(--red); color: #fff; padding: 1px 5px; margin-left: 6px; letter-spacing: .04em; }
+tr.mine td:first-child { box-shadow: inset 4px 0 0 var(--red); padding-left: 10px; }
+/* Acclaimed by */
+.lbl { font: 800 12px "Libre Franklin", sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 8px; }
+.revs { list-style: none; margin: 4px 0 8px; padding: 0; font: 400 14px/1.5 "Libre Franklin", sans-serif; }
+.revs li { border: 0 !important; padding: 1px 0 !important; }

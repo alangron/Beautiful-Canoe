@@ -25,10 +25,10 @@ function who(text: string) {
 function link(href: string, text: string, style = "color:#111") {
   return `<a href="${esc(href)}" style="${style}">${esc(text)}</a>`;
 }
-function scores(list: ScoreList, wikiUrl: string | null) {
+function scores(list: ScoreList, wikiUrl: string | null, label = "") {
   const parts = list.map((s) => (s.url ? link(s.url, `${s.source} ${s.text}`) : esc(`${s.source} ${s.text}`)));
   if (wikiUrl) parts.push(link(`${wikiUrl}#Critical_reception`, "Reviews on Wikipedia"));
-  return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${parts.join(" · ")}</div>` : "";
+  return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${label ? `<b style="color:#666">${label}</b> ` : ""}${parts.join(" · ")}</div>` : "";
 }
 function deezer(href: string, spotify: string) {
   return `<div style="font-family:${SANS};font-size:13px;font-weight:bold;margin:4px 0">${link(href, "Listen on Deezer ↗")} &nbsp;·&nbsp; ${link(spotify, "Listen on Spotify ↗")}</div>`;
@@ -65,7 +65,7 @@ function gigTable(rows: GigRow[]) {
   const tr = rows
     .map(
       (r) =>
-        `<tr><td style="padding:6px 8px 6px 0;white-space:nowrap;vertical-align:top;width:90px">${esc(day(r.date))}</td><td style="padding:6px 8px;vertical-align:top"><b>${esc(r.artist)}</b><br><span style="color:#666">${esc(`${r.venue}, ${r.city}`)}</span>${r.soldOut ? ` <b style="color:${RED}">SOLD OUT</b>` : ""}</td><td style="padding:6px 0;vertical-align:top;white-space:nowrap">${r.link ? link(r.link, "Tickets") : ""}</td></tr>`,
+        `<tr><td style="padding:6px 8px 6px 0;white-space:nowrap;vertical-align:top;width:90px">${esc(day(r.date))}</td><td style="padding:6px 8px;vertical-align:top"><b>${esc(r.artist)}</b>${r.going ? ` <b style="color:${RED};font-size:11px">GOING</b>` : ""}<br><span style="color:#666">${esc(`${r.venue}, ${r.city}`)}</span>${r.soldOut ? ` <b style="color:${RED}">SOLD OUT</b>` : ""}</td><td style="padding:6px 0;vertical-align:top;white-space:nowrap">${r.link ? link(r.link, "Tickets") : ""}</td></tr>`,
     )
     .join("");
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-family:${SANS};font-size:14px;border-collapse:collapse">${tr}</table>`;
@@ -92,6 +92,21 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     text.push(`${issue.lead.title} (${issue.lead.source}) ${issue.lead.url}`, "");
   }
 
+  if (issue.yourTickets.length) {
+    // A reminder for anything in the coming week, so nobody forgets a show they bought months ago.
+    const weekEnd = new Date(issue.weekOf.getTime() + 8 * 86_400_000).toISOString().slice(0, 10);
+    const rows = issue.yourTickets
+      .map((t) => {
+        const soon = t.date < weekEnd;
+        return `<div style="margin:0 0 8px"><b>${esc(day(t.date))}</b>${soon ? ` <b style="color:${RED};font-size:11px">THIS WEEK</b>` : ""}<br>${esc(t.artist)} · ${esc(`${t.venue}, ${t.city}`)}</div>`;
+      })
+      .join("");
+    body.push(
+      `<div style="font-family:${SANS};font-size:14px;background:#f4f3f0;border-top:5px solid ${RED};padding:12px 14px;margin:14px 0 4px"><div style="font-family:Impact,'Anton',${SANS};font-size:20px;margin:0 0 8px">Your tickets</div>${rows}</div>`,
+    );
+    text.push("YOUR TICKETS", ...issue.yourTickets.map((t) => `- ${t.date} ${t.artist} · ${t.venue}, ${t.city}${t.date < weekEnd ? " (THIS WEEK)" : ""}`), "");
+  }
+
   issue.sections.forEach((s, i) => {
     body.push(h2(s.title));
     if (i === 0) body.push(intro("Headlines about your artists from the past fortnight. Each one links to the original article."));
@@ -108,11 +123,23 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
       intro("Well-reviewed albums by artists you play a lot, that you've barely played."),
       ...issue.gaps.map((g) =>
         item(
-          `${cover(g.cover)}${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null)}${deezer(g.deezerUrl, g.spotifyUrl)}`,
+          `${cover(g.cover)}${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null, "Acclaimed by")}${deezer(g.deezerUrl, g.spotifyUrl)}`,
         ),
       ),
     );
     text.push("GAPS IN YOUR COLLECTION", ...issue.gaps.map((g) => `- ${g.artist}: ${g.title} (${g.plays} plays) ${g.deezerUrl}`), "");
+  }
+  if (issue.rediscover.length) {
+    body.push(
+      h2("Loved, lately untouched"),
+      intro("Albums high in your all-time plays that you've barely played in the past year."),
+      ...issue.rediscover.map((r) =>
+        item(
+          `${cover(r.cover)}${who(r.artist)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${r.plays} plays</b> all time · ${r.recentPlays} in the past 12 months</div>${deezer(r.deezerUrl, r.spotifyUrl)}`,
+        ),
+      ),
+    );
+    text.push("LOVED, LATELY UNTOUCHED", ...issue.rediscover.map((r) => `- ${r.artist}: ${r.title} (${r.plays} plays, ${r.recentPlays} this year) ${r.deezerUrl}`), "");
   }
   if (issue.radar.length) {
     body.push(h2("Release radar"), intro("Every upcoming album and EP with a confirmed release date."), ...issue.radar.map((r) => release(r, false)));
@@ -147,7 +174,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
       intro(`${home} picks: acts with an acclaimed album, playing soon`),
       ...issue.picks.map((p) =>
         item(
-          `${cover(p.album.cover)}${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl)}${deezer(p.album.deezerUrl, p.album.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
+          `${cover(p.album.cover)}${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl, "Acclaimed by")}${deezer(p.album.deezerUrl, p.album.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
         ),
       ),
     );
