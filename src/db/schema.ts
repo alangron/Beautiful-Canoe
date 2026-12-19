@@ -116,6 +116,8 @@ export const articles = pgTable(
     kind: text("kind").notNull().default("news"),
     /** The outlet's own standfirst or description from its feed, plain text, trimmed. */
     summary: text("summary"),
+    /** A picture the outlet's feed gives for the story (media:content, enclosure or the first image). */
+    imageUrl: text("image_url"),
   },
   (t) => [index("articles_published_idx").on(t.publishedAt)],
 );
@@ -173,6 +175,14 @@ export const reviewBackfill = pgTable("review_backfill", {
   done: boolean("done").notNull().default(false),
   oldest: timestamp("oldest", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** An album's cover and real Deezer page, looked up once (key: coverKey(artist, title)). Null url = not on Deezer. */
+export const covers = pgTable("covers", {
+  key: text("key").primaryKey(),
+  coverUrl: text("cover_url"),
+  deezerUrl: text("deezer_url"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
 });
 
 /** When a weekly city-wide gig source (JamBase) last searched a city, to stay inside its monthly call limit. */

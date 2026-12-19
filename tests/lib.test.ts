@@ -234,3 +234,58 @@ describe("notAnAlbum", () => {
     expect(notAnAlbum("Late Developers")).toBe(false);
   });
 });
+
+import { mergeSameStory } from "@/lib/issue";
+import { feedImage } from "@/lib/news";
+import { deezerAlbum } from "@/lib/deezer";
+
+describe("mergeSameStory", () => {
+  const h = (title: string, source: string, day: number, summary: string | null = null) => ({
+    artistKeys: ["converge"], artists: ["Converge"], title, url: `https://${source}/${day}`, source, date: new Date(Date.UTC(2026, 11, day)), summary,
+  });
+  it("merges the same story from two outlets and keeps different stories apart", () => {
+    const out = mergeSameStory([
+      h("Watch: Converge Rejoined By Numerous Ex-Members During Their 'Jane Doe' Set At Last Weekend's 'Saddest Day'", "ThePRP", 14),
+      h("Converge Reunite With Former Members At Saddest Day 2026", "Stereogum", 14, "A summary"),
+      h("Converge's Saddest Day Fest Wasn't Sad At All", "Stereogum", 16),
+    ]);
+    expect(out).toHaveLength(2);
+    const merged = out.find((x) => x.also?.length)!;
+    expect(merged.source).toBe("Stereogum"); // the one with a summary
+    expect(merged.also).toEqual([{ source: "ThePRP", url: "https://ThePRP/14" }]);
+  });
+  it("merges near-identical headlines", () => {
+    const a = { ...h("Modest Mouse's Isaac Brock Announces 2027 Solo Tour With Kevin Morby", "JamBase", 15), artistKeys: ["modest mouse"] };
+    const b = { ...h("Modest Mouse's Isaac Brock Announces Solo Tour With Kevin Morby", "Pitchfork", 15), artistKeys: ["modest mouse"] };
+    expect(mergeSameStory([a, b])).toHaveLength(1);
+  });
+});
+
+describe("feedImage", () => {
+  it("prefers the widest media image, then enclosures, then the first img", () => {
+    expect(feedImage({ mediaContent: [{ $: { url: "https://x/s.jpg", width: "300" } }, { $: { url: "https://x/l.jpg", width: "1200" } }] })).toBe("https://x/l.jpg");
+    expect(feedImage({ enclosure: { url: "https://x/e.jpg", type: "image/jpeg" } })).toBe("https://x/e.jpg");
+    expect(feedImage({ contentEncoded: '<p><img src="https://x/c.jpg?a=1&amp;b=2"></p>' })).toBe("https://x/c.jpg?a=1&b=2");
+    expect(feedImage({ enclosure: { url: "https://x/a.mp3", type: "audio/mpeg" } })).toBeNull();
+    expect(feedImage({ contentEncoded: '<img src="http://insecure/x.jpg">' })).toBeNull();
+  });
+});
+
+describe("deezerAlbum", () => {
+  it("only accepts a hit whose artist and title match", async () => {
+    const body = { data: [
+      { title: "Johnny's Dreamworld (Tribute)", link: "https://www.deezer.com/album/1", cover_medium: "https://c/1.jpg", artist: { name: "Someone Else" } },
+      { title: "Johnny’s Dreamworld", link: "https://www.deezer.com/album/2", cover_medium: "https://c/2.jpg", artist: { name: "Modern Woman" } },
+    ] };
+    const f = (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+    expect(await deezerAlbum("Modern Woman", "Johnny's Dreamworld", f)).toEqual({ coverUrl: "https://c/2.jpg", deezerUrl: "https://www.deezer.com/album/2" });
+    expect(await deezerAlbum("Modern Woman", "Other Album", f)).toEqual({ coverUrl: null, deezerUrl: null });
+  });
+});
+
+describe("mergeSameStory short headlines", () => {
+  it("merges a short headline into a longer one about the same thing", () => {
+    const mk = (title: string, source: string) => ({ artistKeys: ["jid"], artists: ["JID"], title, url: `https://${source}`, source, date: new Date("2026-12-16"), summary: null });
+    expect(mergeSameStory([mk("JID shares new single", "HipHopDX"), mk("JID Shares New Single With Child-Directed Video", "Pitchfork")])).toHaveLength(1);
+  });
+});

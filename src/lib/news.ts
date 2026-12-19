@@ -47,7 +47,31 @@ export type FeedItem = {
   publishedAt: Date;
   kind?: "news" | "video";
   summary?: string | null;
+  imageUrl?: string | null;
 };
+
+type MediaAttrs = { $?: { url?: string; medium?: string; type?: string; width?: string } };
+type RawItem = {
+  mediaGroup?: { "media:description"?: string[]; "media:thumbnail"?: MediaAttrs[] };
+  mediaContent?: MediaAttrs | MediaAttrs[];
+  mediaThumbnail?: MediaAttrs | MediaAttrs[];
+  contentEncoded?: string;
+  enclosure?: { url?: string; type?: string };
+  content?: string;
+};
+
+/** The story's picture: media:content or media:thumbnail, an image enclosure, else the first <img> in the content. */
+export function feedImage(i: RawItem): string | null {
+  const list = (v?: MediaAttrs | MediaAttrs[]) => (Array.isArray(v) ? v : v ? [v] : []);
+  const media = [...list(i.mediaContent), ...list(i.mediaThumbnail), ...(i.mediaGroup?.["media:thumbnail"] ?? [])]
+    .map((m) => m.$)
+    .filter((m) => m?.url && (!m.medium || m.medium === "image") && (!m.type || m.type.startsWith("image")));
+  const pick = media.sort((a, b) => Number(b?.width ?? 0) - Number(a?.width ?? 0))[0]?.url;
+  const enc = i.enclosure?.url && (!i.enclosure.type || i.enclosure.type.startsWith("image")) ? i.enclosure.url : undefined;
+  const img = (i.contentEncoded ?? i.content ?? "").match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
+  const url = pick ?? enc ?? img;
+  return url && /^https:\/\//.test(url) ? url.replace(/&amp;/g, "&") : null;
+}
 
 const SUMMARY_MAX = 240;
 
@@ -81,10 +105,17 @@ export function cleanSummary(raw: string | null | undefined, title = ""): string
 }
 
 export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Promise<FeedItem[]> {
-  const parser: Parser<object, { mediaGroup?: { "media:description"?: string[] } }> = new Parser({
+  const parser: Parser<object, RawItem> = new Parser({
     timeout: 15000,
     headers: { "User-Agent": "BeautifulCanoe/0.1" },
-    customFields: { item: [["media:group", "mediaGroup"]] },
+    customFields: {
+      item: [
+        ["media:group", "mediaGroup"],
+        ["media:content", "mediaContent", { keepArray: true }],
+        ["media:thumbnail", "mediaThumbnail", { keepArray: true }],
+        ["content:encoded", "contentEncoded"],
+      ],
+    },
   });
   const out = await parser.parseURL(feed.url);
   return out.items
@@ -96,6 +127,7 @@ export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Pro
       publishedAt: new Date(i.isoDate ?? i.pubDate ?? Date.now()),
       kind,
       summary: cleanSummary(i.contentSnippet ?? i.summary ?? i.content ?? i.mediaGroup?.["media:description"]?.[0], i.title),
+      imageUrl: feedImage(i),
     }));
 }
 

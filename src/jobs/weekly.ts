@@ -4,6 +4,10 @@ import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
 import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
+import { type DeezerAlbum, deezerAlbum } from "@/lib/deezer";
+import { coverKey, shownAlbums } from "@/lib/issue";
+import { loadIssue } from "@/lib/load-issue";
+import { artistKey } from "@/lib/text";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
@@ -22,11 +26,13 @@ import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyDb = PgDatabase<PgQueryResultHKT, typeof schema, any>;
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, citySearches } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, citySearches, covers, reviews } = schema;
 
 const DAY = 86_400_000;
+/** Album review pages in the general news feeds. */
+const REVIEW_URL = /pitchfork\.com\/reviews\/albums\/|thelineofbestfit\.com\/albums\//;
 /** Hometown picks look this far ahead. */
-export const PICKS_DAYS = 84;
+export const PICKS_DAYS = 182;
 
 /** Pluggable data sources, so tests can run the job without the network. */
 export type Sources = {
@@ -48,6 +54,8 @@ export type Sources = {
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
+  /** An album's cover and Deezer page. Optional (Deezer). */
+  cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
   /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
   releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
 };
@@ -80,6 +88,11 @@ export const liveSources: Sources = {
     const events = await jambaseCityEvents(city, from, to);
     if (stats) stats.jambaseEvents = events.length;
     return matchJamBase(events, followed, allActsUntil);
+  },
+  // Deezer allows 50 requests every 5 seconds; a short pause keeps well under it.
+  cover: async (artist, title) => {
+    await sleep(150);
+    return deezerAlbum(artist, title);
   },
   topAlbums: (user) => userTopAlbums(user),
   artistAlbums: (name) => artistTopAlbums(name),
@@ -142,6 +155,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     cities: 0,
     gigs: 0,
     albumsChecked: 0,
+    reviews: 0,
     cityStats: {} as Record<string, Record<string, number>>,
     errors: [] as string[],
   };
@@ -182,7 +196,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
   const pickActs = db
     .selectDistinct({ key: gigs.artistKey })
     .from(gigs)
-    .where(and(eq(gigs.source, "skiddle"), lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10))));
+    .where(and(inArray(gigs.source, ["skiddle", "jambase"]), lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10))));
   const tracked = (col: typeof artists.key | typeof albums.artistKey) => or(inArray(col, followed), inArray(col, pickActs));
 
   const untagged = await db
@@ -206,6 +220,35 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .where(inArray(artists.key, followed));
   const match = makeMatcher(known);
   const items = await src.feeds();
+
+  // Album reviews in the news feeds (Pitchfork, The Line of Best Fit) go into the review archive too.
+  // Their headlines are free-form ("X strikes a balancing act on Y"), so a review counts only when it
+  // names a tracked artist and one of that artist's known albums.
+  const reviewItems = items.filter((i) => REVIEW_URL.test(i.url) && i.publishedAt.getTime() >= now.getTime() - 14 * DAY);
+  if (reviewItems.length) {
+    const trackedArtists = await db.select({ key: artists.key, name: artists.name }).from(artists).where(tracked(artists.key));
+    const reviewMatch = makeMatcher(trackedArtists);
+    const nameByKey = new Map(trackedArtists.map((a) => [a.key, a.name]));
+    for (const item of reviewItems) {
+      const keys = reviewMatch(item.title);
+      if (!keys.length) continue;
+      const [albumRows, releaseRows] = await Promise.all([
+        db.select({ title: albums.title }).from(albums).where(inArray(albums.artistKey, keys)),
+        db.select({ title: releases.title }).from(releases).where(inArray(releases.artistKey, keys)),
+      ]);
+      const hay = ` ${artistKey(`${item.title} ${item.url.split("/").filter(Boolean).pop() ?? ""}`.replace(/-/g, " "))} `;
+      const album = [...albumRows, ...releaseRows]
+        .map((r) => r.title)
+        .filter((t) => artistKey(t).length >= 4 && hay.includes(` ${artistKey(t)} `))
+        .sort((x, y) => y.length - x.length)[0];
+      if (!album) continue;
+      await db
+        .insert(reviews)
+        .values({ url: item.url, outlet: item.source, artistKey: keys[0], artist: nameByKey.get(keys[0]) ?? keys[0], album, pick: null, publishedAt: item.publishedAt })
+        .onConflictDoNothing();
+      report.reviews++;
+    }
+  }
   // How many items the feeds returned, so an empty Watch section can be told apart from a blocked feed.
   report.feedItems = items.filter((i) => i.kind !== "video").length;
   report.feedVideos = items.filter((i) => i.kind === "video").length;
@@ -217,7 +260,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     await db
       .insert(articles)
       .values({ ...item, artistKeys: keys })
-      .onConflictDoUpdate({ target: articles.url, set: { artistKeys: keys, title: item.title, summary: item.summary ?? null } });
+      .onConflictDoUpdate({ target: articles.url, set: { artistKeys: keys, title: item.title, summary: item.summary ?? null, imageUrl: item.imageUrl ?? null } });
     if (item.kind === "video") report.videos++;
     else report.articles++;
   }
@@ -388,8 +431,8 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
   return [...byId.values()];
 }
 
-export type ExtraLimits = { releaseArtists: number; reviewChecks: number };
-export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40 };
+export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150 };
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
@@ -399,12 +442,12 @@ export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewCh
  *    past three weeks, every two days, since reviews keep arriving.
  */
 export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_EXTRA_LIMITS) {
-  const report = { releaseArtists: 0, releases: 0, reviewed: 0, errors: [] as string[] };
+  const report = { releaseArtists: 0, releases: 0, reviewed: 0, covers: 0, errors: [] as string[] };
   if (!src.releases) return report;
   const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
   const from = iso(now.getTime() - 30 * DAY);
-  const to = iso(now.getTime() + 70 * DAY);
+  const to = iso(now.getTime() + 370 * DAY);
 
   const due = await db
     .select({ key: artists.key, name: artists.name })
@@ -466,5 +509,30 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
   }
 
   await db.delete(releases).where(lt(releases.date, iso(now.getTime() - 60 * DAY)));
+
+  // Covers and real Deezer pages for the albums readers' issues show. Misses are retried after a month.
+  if (src.cover) {
+    const wanted = new Map<string, { artist: string; title: string }>();
+    for (const r of await db.select({ token: readers.token }).from(readers)) {
+      const issue = await loadIssue(db, r.token, now);
+      if (issue) for (const a of shownAlbums(issue)) wanted.set(coverKey(a.artist, a.title), a);
+    }
+    const keys = [...wanted.keys()];
+    const known = keys.length ? await db.select().from(covers).where(inArray(covers.key, keys)) : [];
+    const fresh = new Set(known.filter((c) => c.coverUrl || c.checkedAt > new Date(now.getTime() - 30 * DAY)).map((c) => c.key));
+    for (const key of keys.filter((k) => !fresh.has(k)).slice(0, limits.covers)) {
+      const a = wanted.get(key)!;
+      try {
+        const found = await src.cover(a.artist, a.title);
+        await db
+          .insert(covers)
+          .values({ key, ...found, checkedAt: now })
+          .onConflictDoUpdate({ target: covers.key, set: { ...found, checkedAt: now } });
+        report.covers++;
+      } catch (e) {
+        report.errors.push(`cover ${a.artist} – ${a.title}: ${(e as Error).message}`);
+      }
+    }
+  }
   return report;
 }

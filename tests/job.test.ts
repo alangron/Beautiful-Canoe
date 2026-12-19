@@ -107,11 +107,8 @@ describe("daily job and issue", () => {
     expect(issue.number).toBe(2);
     expect(issue.lead?.title).toBe("Geese announce UK tour");
     expect(issue.lead?.summary).toBe("Twelve dates in March.");
-    // Sections follow the reader's listening (Geese weighs most); the Converge story is too old, so no Heavy section.
-    expect(issue.sections.map((s) => [s.title, s.items.map((h) => h.title)])).toEqual([
-      ["Indie & rock news", ["Geese announce UK tour"]],
-      ["Hip-hop news", ["Armand Hammer's new album reviewed"]],
-    ]);
+    // The lead isn't repeated in its section; the Converge story is too old, so no Heavy section.
+    expect(issue.sections.map((s) => [s.title, s.items.map((h) => h.title)])).toEqual([["Hip-hop news", ["Armand Hammer's new album reviewed"]]]);
     expect(issue.nothingNew).toEqual(["Converge"]);
     expect(issue.covered).not.toContain("HUNTR/X"); // hidden as kids' music
 
@@ -240,10 +237,32 @@ describe("daily job and issue", () => {
     const extra = await runExtra(db, withMore, NOW);
     expect(extra.errors).toEqual([]);
     const issue = (await loadIssue(db, "tok", NOW))!;
-    expect(issue.radar.map((r) => r.title)).toEqual(["Next One"]); // Far Off is beyond eight weeks
+    expect(issue.radar.map((r) => r.title)).toEqual(["Next One", "Far Off"]); // every upcoming release with a date
     expect(issue.outNow.map((r) => [r.title, r.scores[0]?.text])).toEqual([["New One", "8/10"]]);
     expect(issue.watch.map((h) => h.source)).toEqual(["KEXP"]);
     expect(issue.sections.flatMap((s) => s.items.map((h) => h.source))).not.toContain("KEXP");
+  });
+
+  it("finds covers and real Deezer links for the albums an issue shows", async () => {
+    await addReader();
+    const asked: string[] = [];
+    const withCovers: Sources = {
+      ...fake,
+      releases: async (name) => (name === "Geese" ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
+      cover: async (artist, title) => {
+        asked.push(`${artist} – ${title}`);
+        return title === "Next One" ? { coverUrl: "https://c/next.jpg", deezerUrl: "https://www.deezer.com/album/9" } : { coverUrl: null, deezerUrl: null };
+      },
+    };
+    await runDaily(db, withCovers, NOW);
+    const extra = await runExtra(db, withCovers, NOW);
+    expect(extra.errors).toEqual([]);
+    expect(asked).toContain("Geese – Next One");
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.radar[0]).toMatchObject({ title: "Next One", cover: "https://c/next.jpg", deezerUrl: "https://www.deezer.com/album/9" });
+    asked.length = 0;
+    await runExtra(db, withCovers, new Date(NOW.getTime() + 86400000));
+    expect(asked).not.toContain("Geese – Next One"); // found once, not asked again
   });
 
   it("picks acts with an acclaimed album playing the home city, followed or not", async () => {
@@ -255,7 +274,11 @@ describe("daily job and issue", () => {
     const withCity: Sources = { ...fake, cityGigs: async (_c, _f, _t, followed, until) => matchSkiddle(events, followed, until) };
     await runDaily(db, withCity, NOW);
     const issue = (await loadIssue(db, "tok", NOW))!;
-    expect(issue.picks.map((p) => [p.artist, p.album.title, p.follows])).toEqual([["Big Thief", "Dragon New Warm Mountain I Believe in You", false]]);
+    // Geese (followed) now falls inside the six-month window too.
+    expect(issue.picks.map((p) => [p.artist, p.album.title, p.follows])).toEqual([
+      ["Big Thief", "Dragon New Warm Mountain I Believe in You", false],
+      ["Geese", "Getting Killed", true],
+    ]);
     expect(issue.comingUp.map((g) => g.artist)).not.toContain("Big Thief"); // not one of the reader's artists
   });
 

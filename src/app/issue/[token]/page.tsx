@@ -22,9 +22,34 @@ const fmtGigDate = (iso: string) =>
     timeZone: "UTC",
   });
 
+function Also({ h }: { h: Headline }) {
+  if (!h.also?.length) return null;
+  return (
+    <>
+      {" · also "}
+      {h.also.map((a, i) => (
+        <span key={a.url}>
+          {i > 0 && ", "}
+          <a href={a.url} rel="noopener">
+            {a.source}
+          </a>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** A picture from the outlet's or Deezer's own servers; never stored or resized by us. */
+function Pic({ src, alt, className }: { src?: string | null; alt: string; className: string }) {
+  if (!src) return null;
+  // eslint-disable-next-line @next/next/no-img-element -- remote images from many hosts, shown as-is
+  return <img className={className} src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
+}
+
 function HeadlineItem({ h }: { h: Headline }) {
   return (
-    <li>
+    <li className={h.image ? "withpic" : undefined}>
+      <Pic src={h.image} alt="" className="newspic" />
       <div className="who">
         {h.artists.join(" · ")}
         <time>{fmtDay(h.date)}</time>
@@ -33,7 +58,10 @@ function HeadlineItem({ h }: { h: Headline }) {
         {h.title}
       </a>
       {h.summary && <p className="sum">{h.summary}</p>}
-      <div className="src">{h.source}</div>
+      <div className="src">
+        {h.source}
+        <Also h={h} />
+      </div>
     </li>
   );
 }
@@ -63,6 +91,7 @@ function ScoreLinks({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | 
 function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
   return (
     <li className="gap">
+      <Pic src={r.cover} alt={`${r.title} cover`} className="cover-art" />
       <div className="who">
         {r.artist}
         <time>{fmtGigDate(r.date)}</time>
@@ -211,9 +240,11 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     {issue.lead.title}
                   </a>
                 </h1>
+                <Pic src={issue.lead.image} alt="" className="leadpic" />
                 {issue.lead.summary && <p className="sum lead">{issue.lead.summary}</p>}
                 <div className="src">
                   {issue.lead.source} · {fmtDay(issue.lead.date)}
+                  <Also h={issue.lead} />
                 </div>
               </>
             ) : (
@@ -263,6 +294,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             <ul className="list">
               {issue.gaps.map((g) => (
                 <li key={`${g.artist}-${g.title}`} className="gap">
+                  <Pic src={g.cover} alt={`${g.title} cover`} className="cover-art" />
                   <div className="who">
                     {g.artist}
                     {g.year && <time>{g.year}</time>}
@@ -290,7 +322,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <section className="band" id="radar">
           <div className="wrap">
             <h2>Release radar</h2>
-            <p className="src intro">Albums and EPs by your artists with a release date in the next eight weeks.</p>
+            <p className="src intro">Every upcoming album and EP by your artists with a confirmed release date.</p>
             <ul className="list">
               {issue.radar.map((r) => (
                 <ReleaseItem key={`${r.artist}-${r.title}`} r={r} />
@@ -326,12 +358,13 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             <>
               <h3 className="sub">{issue.cities[0]?.name} picks: acclaimed albums, playing soon</h3>
               <p className="src intro">
-                Acts playing {issue.cities[0]?.name} in the next 12 weeks with a critically acclaimed album, whether or not
+                Acts playing {issue.cities[0]?.name} in the next six months with a critically acclaimed album, whether or not
                 you&apos;ve heard them.
               </p>
               <ul className="list">
                 {issue.picks.map((p) => (
                   <li key={`${p.artist}-${p.date}`} className="gap">
+                    <Pic src={p.album.cover} alt={`${p.album.title} cover`} className="cover-art" />
                     <div className="who">
                       {p.artist}
                       <time>
@@ -403,7 +436,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             </p>
           )}
           <p className="muted">
-            Some ticket links may earn a small commission. Data from Last.fm, Skiddle, MusicBrainz, YouTube and Wikipedia
+            Some ticket links may earn a small commission. Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer, YouTube and Wikipedia
             (CC BY-SA).
           </p>
           <p className="muted">
