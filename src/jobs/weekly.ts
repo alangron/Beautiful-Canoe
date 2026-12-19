@@ -256,6 +256,9 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     const from = now.toISOString().slice(0, 10);
     const to = new Date(now.getTime() + 365 * DAY).toISOString().slice(0, 10);
     const weekAgoSearch = new Date(now.getTime() - 7 * DAY);
+    // JamBase's free tier returns six months of dates; anything in its last fortnight has only just rolled into range.
+    const jambaseHorizon = new Date(now.getTime() + 168 * DAY).toISOString().slice(0, 10);
+    const jambaseTo = new Date(now.getTime() + 182 * DAY).toISOString().slice(0, 10);
     const lastSearched = src.weeklyCityGigs
       ? new Map(
           (await db.select().from(citySearches).where(eq(citySearches.source, "jambase"))).map((r) => [r.cityKey, r.searchedAt]),
@@ -271,7 +274,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
         const last = lastSearched.get(key);
         if (src.weeklyCityGigs && (!last || last < weekAgoSearch)) {
           try {
-            const weekly = await src.weeklyCityGigs(city, from, to, byKey, until, stats);
+            const weekly = await src.weeklyCityGigs(city, from, jambaseTo, byKey, until, stats);
             found = [...found, ...weekly];
             await db
               .insert(citySearches)
@@ -308,7 +311,10 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
         const firstSeen = seen.n > 0 ? now : new Date(0);
         for (const g of found) {
           // JamBase's first search of a city is old news too, even where Skiddle has already been searched.
-          await saveGig(g, now, g.source === "jambase" && !last ? new Date(0) : firstSeen);
+          // JamBase only looks six months ahead, so a show that has just come into range isn't necessarily new.
+          const rolledIn = g.source === "jambase" && g.date >= jambaseHorizon;
+          const jambaseNew = !!last && !rolledIn;
+          await saveGig(g, now, g.source === "jambase" ? (jambaseNew ? now : new Date(0)) : firstSeen);
           report.gigs++;
         }
         report.cities++;
