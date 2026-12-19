@@ -49,7 +49,11 @@ export async function runArchive(
     await sleep(pause);
   }
 
-  for (const src of sources.filter((s) => s.archive)) {
+  // Share the time fairly, so one deep archive can't starve the rest: each unfinished source gets
+  // an equal slice of what's left, and time a finished source doesn't use passes on to the next.
+  const backfill = sources.filter((s) => s.archive);
+  for (const [i, src] of backfill.entries()) {
+    const sliceEnd = Date.now() + (budget - (Date.now() - started)) / (backfill.length - i);
     const [state] = await db.select().from(reviewBackfill).where(eq(reviewBackfill.source, src.id));
     if (state?.done) {
       report.sources[src.id] = "done";
@@ -59,7 +63,7 @@ export async function runArchive(
     let oldest = state?.oldest ?? null;
     let done = false;
     let failed = false;
-    while (Date.now() - started < budget) {
+    while (Date.now() < sliceEnd && Date.now() - started < budget) {
       try {
         const page = await read(src, next);
         report.pages++;

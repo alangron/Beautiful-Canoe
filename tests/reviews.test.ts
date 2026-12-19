@@ -12,12 +12,18 @@ describe("review titles", () => {
     expect(parseReviewTitle("Modern Woman – Johnny's Dreamworld")).toEqual({ artist: "Modern Woman", album: "Johnny's Dreamworld" });
     expect(parseReviewTitle("Album Of The Week: Geese &#8211; Getting Killed")).toEqual({ artist: "Geese", album: "Getting Killed" });
     expect(parseReviewTitle("Ghold - Bludgeoning Simulations | Review")).toEqual({ artist: "Ghold", album: "Bludgeoning Simulations" });
+    expect(parseReviewTitle("Erykah Badu &amp; The Alchemist&#8217;s Before The World Blows reviewed: an Afrofuturistic voyage")).toEqual({ artist: "Erykah Badu & The Alchemist", album: "Before The World Blows" });
+    expect(parseReviewTitle("Peter Gabriel's o/i reviewed – confronting the present")).toEqual({ artist: "Peter Gabriel", album: "o/i" });
+    expect(parseReviewTitle("Lizabett Russo – Pe unde trece dorul (Self released)")).toEqual({ artist: "Lizabett Russo", album: "Pe unde trece dorul" });
+    expect(parseReviewTitle("Album Review: Party Dozen – 21 Bum Salute")).toEqual({ artist: "Party Dozen", album: "21 Bum Salute" });
   });
   it("skips news, songs and features", () => {
     expect(parseReviewTitle("Phoebe Bridgers has cancelled her UK acoustic shows")).toBeNull();
     expect(parseReviewTitle("new Burial – “Shy Occult” + “Laters”")).toBeNull();
     expect(parseReviewTitle("Soul Glo – “The Hardest R”")).toBeNull();
     expect(parseReviewTitle("video: Warpstr – GIRL")).toBeNull();
+    expect(parseReviewTitle("LIVE: The Unthanks – Assembly Rooms, Edinburgh 17/12/2026")).toBeNull();
+    expect(parseReviewTitle("Laura Dean's Albums of the Year 2026")).toBeNull();
   });
 });
 
