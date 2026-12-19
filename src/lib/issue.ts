@@ -71,6 +71,15 @@ export type IssueGig = {
 };
 
 export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number };
+/** Compilations, live albums, box sets and soundtracks: not where to start with an act. */
+export function notAnAlbum(title: string): boolean {
+  return /greatest hits|best of|\blive (at|in|from|[0-9])|\blive$|anthology|collection|sessions|volumes|box set|b-sides|rarities|demos|singles|soundtrack|\bost\b|1[0-9]{3}\s*[-–]\s*[0-9]|[0-9]{2}\s*[-–]\s*[’']?[0-9]{2}/i.test(title);
+}
+
+/** 1 when an outlet made the album a pick (Best New Music, Album of the Week, a classic). */
+const editorsPick = (al: { scores: { text: string }[] }) =>
+  al.scores.some((s) => /best new music|album of the week|classic/i.test(s.text)) ? 1 : 0;
+
 export type IssueAlbum = {
   key: string;
   artistKey: string;
@@ -183,7 +192,7 @@ export function findGaps(opts: {
     const fav = (byArtist.get(key) ?? []).sort((a, b) => b.plays - a.plays)[0];
     if (!fav || fav.plays < GAP_MIN_TOP_PLAYS) continue;
     const gap = opts.albums
-      .filter((a) => a.artistKey === key && a.acclaimed && a.studio !== false && a.key !== fav.albumKey)
+      .filter((a) => a.artistKey === key && a.acclaimed && a.studio !== false && a.key !== fav.albumKey && !notAnAlbum(a.title))
       .map((a) => ({ a, n: plays.get(a.key) ?? 0 }))
       .filter(({ n }) => n < 15 || n < fav.plays * 0.1)
       .sort((x, y) => x.n - y.n || (y.a.year ?? 0) - (x.a.year ?? 0))[0];
@@ -357,8 +366,8 @@ export function buildIssue(input: {
       const a = pickArtists.get(g.artistKey);
       if (!a || (reader.hideKids && isKidsOrXmas(a.name, a.tags))) continue;
       const best = (input.albums ?? [])
-        .filter((al) => al.artistKey === g.artistKey && al.acclaimed && al.studio !== false)
-        .sort((x, y) => y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0))[0];
+        .filter((al) => al.artistKey === g.artistKey && al.acclaimed && al.studio !== false && !notAnAlbum(al.title))
+        .sort((x, y) => editorsPick(y) - editorsPick(x) || y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0))[0];
       if (!best) continue;
       seen.add(g.artistKey);
       picks.push({

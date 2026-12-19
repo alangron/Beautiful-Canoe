@@ -221,3 +221,16 @@ describe("matchJamBase", () => {
     expect(bestTicketUrl({ url: "https://www.jambase.com/show/x", offers: [{ url: "https://viagogo/x", category: "ticketingLinkPrimary", seller: { identifier: "viagogo" } }] })).toBe("https://www.jambase.com/show/x");
   });
 });
+
+import { notAnAlbum } from "@/lib/issue";
+
+describe("notAnAlbum", () => {
+  it("skips compilations, live albums and soundtracks but keeps real albums", () => {
+    expect(notAnAlbum("Greatest Hits ’88 - ’16")).toBe(true);
+    expect(notAnAlbum("Live at the Barbican")).toBe(true);
+    expect(notAnAlbum("The BBC Sessions")).toBe(true);
+    expect(notAnAlbum("Live the Storm")).toBe(false);
+    expect(notAnAlbum("Moondance")).toBe(false);
+    expect(notAnAlbum("Late Developers")).toBe(false);
+  });
+});
