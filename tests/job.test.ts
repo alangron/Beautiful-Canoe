@@ -255,7 +255,7 @@ describe("daily job and issue", () => {
     const withCity: Sources = { ...fake, cityGigs: async (_c, _f, _t, followed, until) => matchSkiddle(events, followed, until) };
     await runDaily(db, withCity, NOW);
     const issue = (await loadIssue(db, "tok", NOW))!;
-    expect(issue.picks.map((p) => [p.artist, p.album.title, p.follows])).toEqual([["Big Thief", "Capacity", false]]);
+    expect(issue.picks.map((p) => [p.artist, p.album.title, p.follows])).toEqual([["Big Thief", "Dragon New Warm Mountain I Believe in You", false]]);
     expect(issue.comingUp.map((g) => g.artist)).not.toContain("Big Thief"); // not one of the reader's artists
   });
 
