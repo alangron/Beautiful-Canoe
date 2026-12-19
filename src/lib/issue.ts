@@ -241,7 +241,7 @@ export const WATCH_DAYS = 14;
 export const PICKS_DAYS = 182;
 export const PICKS_PER_ISSUE = 8;
 /** If you like X: from the reader's top LIKE_TOP_ARTISTS artists, Last.fm match at least LIKE_MIN_MATCH, up to LIKE_PER_ISSUE gigs. */
-export const LIKE_TOP_ARTISTS = 30;
+export const LIKE_TOP_ARTISTS = 100;
 export const LIKE_MIN_MATCH = 0.25;
 export const LIKE_PER_ISSUE = 6;
 
