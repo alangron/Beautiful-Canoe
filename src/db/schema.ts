@@ -52,8 +52,25 @@ export const readerAlbums = pgTable(
     artistKey: text("artist_key").notNull(),
     title: text("title").notNull(),
     plays: integer("plays").notNull(),
+    /** Plays in the last 12 months, for "Loved, lately untouched". */
+    recentPlays: integer("recent_plays").notNull().default(0),
+    /** The artist's name as Last.fm spells it (older albums may be by artists outside the top list). */
+    artistName: text("artist_name"),
   },
   (t) => [primaryKey({ columns: [t.readerId, t.albumKey] })],
+);
+
+/** Gigs a reader has said they're going to ("I'm going"), keyed by the gig id. */
+export const readerGigs = pgTable(
+  "reader_gigs",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    gigId: text("gig_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.gigId] })],
 );
 
 /** Shared album record: an artist's main albums and their critical acclaim, looked up once for everyone. */

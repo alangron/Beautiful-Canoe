@@ -6,7 +6,7 @@ import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
 import { affiliateRules } from "./tickets";
 
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, reviews, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerGigs, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -55,7 +55,10 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
           )
       : Promise.resolve([]),
   ]);
-  const pickKeys = [...new Set(homeGigRows.map((g) => g.artistKey))].filter((k) => !keys.includes(k));
+  // Gigs the reader marked "I'm going", whoever is playing.
+  const goingIds = (await db.select({ id: readerGigs.gigId }).from(readerGigs).where(eq(readerGigs.readerId, reader.id))).map((r) => r.id);
+  const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
+  const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
   const [pickArtistRows, wikiRows, reviewRows] = await Promise.all([
     pickKeys.length ? db.select().from(artists).where(inArray(artists.key, pickKeys)) : Promise.resolve([]),
@@ -79,6 +82,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     releases: releaseRows,
     homeGigs: homeGigRows,
     pickArtists: pickArtistRows,
+    goingGigs: goingRows,
     rules: affiliateRules(),
     now,
   });

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getDb } from "@/db";
+import { setGoing } from "@/app/actions";
 import type { GigRow, Headline, ReleaseRow } from "@/lib/issue";
 import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
@@ -68,6 +69,43 @@ function HeadlineItem({ h }: { h: Headline }) {
 
 type ScoreList = { source: string; text: string; url: string | null }[];
 
+/** The reviews behind an album's acclaim, one per line, as the personal issue shows them. */
+function AcclaimedBy({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | null }) {
+  if (!scores.length && !wikiUrl) return null;
+  return (
+    <>
+      <div className="lbl">Acclaimed by</div>
+      <ul className="revs">
+        {scores.map((sc) => (
+          <li key={sc.source}>
+            {sc.url ? <a href={sc.url}>{sc.source}</a> : sc.source}
+            {sc.text && sc.text !== "review" ? ` · ${sc.text}` : " · review"}
+          </li>
+        ))}
+        {wikiUrl && (
+          <li>
+            <a href={`${wikiUrl}#Critical_reception`}>Wikipedia</a> · reviews round-up
+          </li>
+        )}
+      </ul>
+    </>
+  );
+}
+
+/** "I'm going" toggle. A plain form, so it works without JavaScript. */
+function GoingButton({ token, gigId, going }: { token: string; gigId: string; going: boolean }) {
+  return (
+    <form action={setGoing} className="goingform">
+      <input type="hidden" name="token" value={token} />
+      <input type="hidden" name="gigId" value={gigId} />
+      <input type="hidden" name="going" value={going ? "0" : "1"} />
+      <button type="submit" className={going ? "going on" : "going"} aria-pressed={going}>
+        {going ? "✓ Going" : "I'm going"}
+      </button>
+    </form>
+  );
+}
+
 function ScoreLinks({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | null }) {
   if (!scores.length && !wikiUrl) return null;
   return (
@@ -114,7 +152,7 @@ function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
   );
 }
 
-function GigTable({ rows, empty }: { rows: GigRow[]; empty: string }) {
+function GigTable({ rows, empty, token }: { rows: GigRow[]; empty: string; token: string }) {
   if (!rows.length) return <p className="off">{empty}</p>;
   return (
     <div className="scroll">
@@ -129,10 +167,11 @@ function GigTable({ rows, empty }: { rows: GigRow[]; empty: string }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={`${r.artist}-${r.date}-${r.venue}`}>
+            <tr key={`${r.artist}-${r.date}-${r.venue}`} className={r.going ? "mine" : undefined}>
               <td className="d">{fmtGigDate(r.date)}</td>
               <td>
                 <strong>{r.artist}</strong>
+                {r.going && <span className="have">GOING</span>}
                 {r.support.length > 0 && <span className="note">with {r.support.slice(0, 4).join(", ")}</span>}
               </td>
               <td>
@@ -147,6 +186,7 @@ function GigTable({ rows, empty }: { rows: GigRow[]; empty: string }) {
                   <span className="muted">No link found</span>
                 )}
                 {r.soldOut && <span className="so">SOLD OUT</span>}
+                <GoingButton token={token} gigId={r.id} going={r.going} />
               </td>
             </tr>
           ))}
@@ -199,6 +239,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         ))}
         {issue.outNow.length > 0 && <a href="#out-now">Out now</a>}
         {issue.gaps.length > 0 && <a href="#gaps">Gaps</a>}
+        {issue.rediscover.length > 0 && <a href="#rediscover">Rediscover</a>}
         {issue.radar.length > 0 && <a href="#radar">Radar</a>}
         {issue.watch.length > 0 && <a href="#watch">Watch</a>}
         <a href="#gigs">Gigs</a>
@@ -229,7 +270,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         </div>
       )}
 
-      <section className="band cover solo" id="cover">
+      <section className={`band cover${issue.yourTickets.length ? "" : " solo"}`} id="cover">
         <div className="wrap">
           <article>
             {issue.lead ? (
@@ -251,6 +292,21 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
               <h1>{building ? "Your first issue is on its way." : "A quiet week for your artists."}</h1>
             )}
           </article>
+          {issue.yourTickets.length > 0 && (
+            <aside className="box tickets" aria-label="Your tickets">
+              <h3>Your tickets</h3>
+              <ul className="stubs">
+                {issue.yourTickets.map((t) => (
+                  <li key={t.id}>
+                    <span className="d">{fmtGigDate(t.date)}</span>
+                    <span>
+                      <b>{t.artist}</b> · {t.venue}, {t.city}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          )}
         </div>
       </section>
 
@@ -306,10 +362,35 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     </b>{" "}
                     · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
                   </div>
-                  <ScoreLinks scores={g.scores} wikiUrl={null} />
+                  <AcclaimedBy scores={g.scores} wikiUrl={null} />
                   <span className="listen">
                     <a className="dz" href={g.deezerUrl}>Listen on Deezer ↗</a>
                     <a className="dz" href={g.spotifyUrl}>Listen on Spotify ↗</a>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {issue.rediscover.length > 0 && (
+        <section className="band alt" id="rediscover">
+          <div className="wrap">
+            <h2>Loved, lately untouched</h2>
+            <p className="src intro">Albums high in your all-time plays that you&apos;ve barely played in the past year.</p>
+            <ul className="list">
+              {issue.rediscover.map((r) => (
+                <li key={`${r.artist}-${r.title}`} className="gap">
+                  <Pic src={r.cover} alt={`${r.title} cover`} className="cover-art" />
+                  <div className="who">{r.artist}</div>
+                  <span className="hl">{r.title}</span>
+                  <div className="plays">
+                    <b>{r.plays} plays</b> all time · {r.recentPlays} in the past 12 months
+                  </div>
+                  <span className="listen">
+                    <a className="dz" href={r.deezerUrl}>Listen on Deezer ↗</a>
+                    <a className="dz" href={r.spotifyUrl}>Listen on Spotify ↗</a>
                   </span>
                 </li>
               ))}
@@ -350,9 +431,9 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <div className="wrap">
           <h2>Gigs</h2>
           <h3 className="sub">Just announced</h3>
-          <GigTable rows={issue.justAnnounced} empty="Nothing newly announced in your cities this fortnight." />
+          <GigTable token={token} rows={issue.justAnnounced} empty="Nothing newly announced in your cities this fortnight." />
           <h3 className="sub">Coming up (next 12 months)</h3>
-          <GigTable rows={issue.comingUp} empty="No gigs found yet for your artists in your cities." />
+          <GigTable token={token} rows={issue.comingUp} empty="No gigs found yet for your artists in your cities." />
           <p className="key">{issue.cities.map((c) => c.name).join(", ")} only.</p>
           {issue.picks.length > 0 && (
             <>
@@ -382,7 +463,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                           ? "You haven't played this album yet"
                           : "New to you"}
                     </div>
-                    <ScoreLinks scores={p.album.scores} wikiUrl={p.album.wikiUrl} />
+                    <AcclaimedBy scores={p.album.scores} wikiUrl={p.album.wikiUrl} />
                     <span className="listen">
                       <a className="dz" href={p.album.deezerUrl}>Listen on Deezer ↗</a>
                       <a className="dz" href={p.album.spotifyUrl}>Listen on Spotify ↗</a>
@@ -393,6 +474,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                       </a>
                     ) : null}
                     {p.soldOut && <span className="so">SOLD OUT</span>}
+                    <GoingButton token={token} gigId={p.gigId} going={p.going} />
                   </li>
                 ))}
               </ul>

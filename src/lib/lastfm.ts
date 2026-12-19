@@ -75,7 +75,7 @@ const PERIOD_WEIGHTS: Record<Period, number> = { "12month": 1, "3month": 0.7, ov
  * Merge several top-artist lists into one weighted list. An artist scores
  * more for ranking higher and for appearing in more lists.
  */
-export function mergeTopArtists(lists: Partial<Record<Period, TopArtist[]>>, max = 60): WeightedArtist[] {
+export function mergeTopArtists(lists: Partial<Record<Period, TopArtist[]>>, max = 100): WeightedArtist[] {
   const scores = new Map<string, WeightedArtist>();
   for (const [period, list] of Object.entries(lists) as [Period, TopArtist[]][]) {
     const n = list.length;
@@ -94,9 +94,9 @@ export function mergeTopArtists(lists: Partial<Record<Period, TopArtist[]>>, max
 /** Fetch and merge a reader's top artists. */
 export async function readerTopArtists(user: string, f: Fetch = fetch): Promise<WeightedArtist[]> {
   const [y, q, all] = await Promise.all([
-    topArtists(user, "12month", 60, f),
-    topArtists(user, "3month", 20, f),
-    topArtists(user, "overall", 40, f),
+    topArtists(user, "12month", 100, f),
+    topArtists(user, "3month", 40, f),
+    topArtists(user, "overall", 80, f),
   ]);
   return mergeTopArtists({ "12month": y, "3month": q, overall: all });
 }
@@ -111,9 +111,9 @@ export function albumKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(t)}`;
 }
 
-/** A reader's album play counts, all time (up to 1,000 albums). */
-export async function userTopAlbums(user: string, f: Fetch = fetch): Promise<AlbumPlays[]> {
-  const body = await call({ method: "user.gettopalbums", user, period: "overall", limit: "1000" }, f);
+/** A reader's album play counts, all time or the last 12 months (up to 1,000 albums). */
+export async function userTopAlbums(user: string, f: Fetch = fetch, period: "overall" | "12month" = "overall"): Promise<AlbumPlays[]> {
+  const body = await call({ method: "user.gettopalbums", user, period, limit: "1000" }, f);
   const list: { name: string; playcount: string; artist: { name: string } }[] = body.topalbums?.album ?? [];
   return list.map((a) => ({ artist: a.artist.name, title: a.name, plays: Number(a.playcount) }));
 }

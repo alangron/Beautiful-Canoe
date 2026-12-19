@@ -58,6 +58,9 @@ export type Pick = {
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
   albumPlays: number;
   follows: boolean;
+  /** The gig's id, for "I'm going". */
+  gigId: string;
+  going: boolean;
 };
 export type IssueGig = {
   id: string;
@@ -73,7 +76,9 @@ export type IssueGig = {
   firstSeenAt: Date;
 };
 
-export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number };
+export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number; recentPlays?: number; artistName?: string | null };
+/** An all-time favourite album the reader has barely played in the past year. */
+export type Rediscover = { artist: string; title: string; plays: number; recentPlays: number; deezerUrl: string; spotifyUrl: string; cover?: string | null };
 const STOP = new Set(
   "a an and the of to in on at for with by from as is are be his her their its new first after over off up out into this that it watch listen hear video share shares shared announce announces announced".split(" "),
 );
@@ -167,6 +172,9 @@ export type GigRow = {
   city: string;
   link: string | null;
   soldOut: boolean;
+  /** The gig's id, for "I'm going". */
+  id: string;
+  going: boolean;
 };
 export type IssueSection = { key: string; title: string; items: Headline[] };
 export type Issue = {
@@ -189,6 +197,10 @@ export type Issue = {
   watch: Headline[];
   /** Acclaimed acts playing the home city in the next PICKS_DAYS days. */
   picks: Pick[];
+  /** All-time favourite albums barely played in the past 12 months. */
+  rediscover: Rediscover[];
+  /** Upcoming gigs the reader said they're going to, soonest first. */
+  yourTickets: GigRow[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
   progress: { checked: number; total: number };
 };
@@ -200,6 +212,10 @@ export const GIG_HORIZON_DAYS = 365;
 /** Gaps: only artists among a reader's top GAP_TOP_ARTISTS, whose favourite album has at least GAP_MIN_TOP_PLAYS plays. */
 export const GAP_TOP_ARTISTS = 40;
 export const GAP_MIN_TOP_PLAYS = 30;
+/** Loved, lately untouched: albums with at least REDISCOVER_MIN_PLAYS plays all time and at most REDISCOVER_MAX_RECENT in the past year. */
+export const REDISCOVER_MIN_PLAYS = 50;
+export const REDISCOVER_MAX_RECENT = 2;
+export const REDISCOVER_COUNT = 5;
 export const GAPS_PER_ISSUE = 5;
 export const RADAR_DAYS = 365;
 export const OUT_NOW_DAYS = 14;
@@ -229,6 +245,7 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.radar.map((r) => ({ artist: r.artist, title: r.title })),
     ...issue.gaps.map((g) => ({ artist: g.artist, title: g.title })),
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
+    ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
   ];
 }
 
@@ -242,6 +259,7 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     radar: issue.radar.map(row),
     gaps: issue.gaps.map(row),
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
+    rediscover: issue.rediscover.map(row),
   };
 }
 
@@ -318,6 +336,8 @@ export function buildIssue(input: {
   homeGigs?: IssueGig[];
   pickArtists?: IssueArtist[];
   covers?: Covers;
+  /** Gigs the reader marked "I'm going" (any act, any city). */
+  goingGigs?: IssueGig[];
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -335,6 +355,7 @@ export function buildIssue(input: {
   }
   const mine = (key: string) => weight.has(key);
   const nameOf = (key: string) => byKey.get(key)?.name ?? key;
+  const goingIds = new Set((input.goingGigs ?? []).map((g) => g.id));
 
   // Headlines from the past NEWS_DAYS days about the reader's artists, filed
   // under the section of the most-played artist they mention.
@@ -412,6 +433,8 @@ export function buildIssue(input: {
       city: city.name,
       link: ticketLink(g.ticketUrl, rules),
       soldOut: g.soldOut,
+      id: g.id,
+      going: goingIds.has(g.id),
     };
     covered.add(g.artistKey);
     const firstLook = byKey.get(g.artistKey)?.gigsFirstAt;
@@ -469,13 +492,36 @@ export function buildIssue(input: {
         album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, ...albumLinks(input.covers, a.name, best.title) },
         albumPlays: albumPlays.get(best.key) ?? 0,
         follows: weight.has(g.artistKey),
+        gigId: g.id,
+        going: goingIds.has(g.id),
       });
       if (picks.length >= PICKS_PER_ISSUE) break;
     }
   }
 
+  // Your tickets: every upcoming gig the reader marked, whoever is playing and wherever.
+  const allNames = new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a.name]));
+  const yourTickets: GigRow[] = (input.goingGigs ?? [])
+    .filter((g) => g.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((g) => ({
+      date: g.date,
+      artist: allNames.get(g.artistKey) ?? g.artistKey,
+      support: g.lineup,
+      venue: g.venue,
+      city: matchCity(g, cities)?.name ?? g.city,
+      link: ticketLink(g.ticketUrl, rules),
+      soldOut: g.soldOut,
+      id: g.id,
+      going: true,
+    }));
+
+  const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, input.covers);
+
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
   return {
+    rediscover,
+    yourTickets,
     outNow,
     radar,
     watch,
@@ -505,4 +551,31 @@ export function buildIssue(input: {
       albums: input.albums ?? [],
     }),
   };
+}
+
+/**
+ * Loved, lately untouched: the reader's most-played albums of all time that they've barely played
+ * in the past 12 months. Empty until a 12-month import has happened (no recent plays recorded at all).
+ */
+export function findRediscover(
+  readerAlbums: IssueReaderAlbum[],
+  hideKids: boolean,
+  artists: Map<string, IssueArtist>,
+  covers?: Covers,
+): Rediscover[] {
+  if (!readerAlbums.some((r) => (r.recentPlays ?? 0) > 0)) return [];
+  const seenArtist = new Set<string>();
+  const out: Rediscover[] = [];
+  for (const r of [...readerAlbums].sort((a, b) => b.plays - a.plays)) {
+    if (r.plays < REDISCOVER_MIN_PLAYS) break;
+    if ((r.recentPlays ?? 0) > REDISCOVER_MAX_RECENT || seenArtist.has(r.artistKey) || notAnAlbum(r.title)) continue;
+    const a = artists.get(r.artistKey);
+    const name = r.artistName ?? a?.name;
+    if (!name) continue;
+    if (hideKids && isKidsOrXmas(name, a?.tags ?? [])) continue;
+    seenArtist.add(r.artistKey);
+    out.push({ artist: name, title: r.title, plays: r.plays, recentPlays: r.recentPlays ?? 0, ...albumLinks(covers, name, r.title) });
+    if (out.length >= REDISCOVER_COUNT) break;
+  }
+  return out;
 }

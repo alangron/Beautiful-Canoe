@@ -1,7 +1,8 @@
 "use server";
 
 import { randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
@@ -122,4 +123,25 @@ export async function deleteAccount(form: FormData) {
   if (!token || form.get("confirm") !== "yes") redirect(token ? `/settings/${token}` : "/");
   await getDb().delete(schema.readers).where(eq(schema.readers.token, token));
   redirect("/?deleted=1");
+}
+
+const Going = z.object({ token: z.string().min(1).max(100), gigId: z.string().min(1).max(300), going: z.enum(["0", "1"]) });
+
+/** "I'm going" on a gig, or taking it back. The issue then marks the gig and lists it under Your tickets. */
+export async function setGoing(form: FormData) {
+  const parsed = Going.safeParse(Object.fromEntries(form));
+  if (!parsed.success) redirect("/");
+  const { token, gigId, going } = parsed.data;
+  const db = getDb();
+  const [reader] = await db.select({ id: schema.readers.id }).from(schema.readers).where(eq(schema.readers.token, token));
+  if (!reader) redirect("/");
+  if (going === "1") {
+    await db.insert(schema.readerGigs).values({ readerId: reader.id, gigId }).onConflictDoNothing();
+  } else {
+    await db
+      .delete(schema.readerGigs)
+      .where(and(eq(schema.readerGigs.readerId, reader.id), eq(schema.readerGigs.gigId, gigId)));
+  }
+  // The issue page is the one we're on: render it afresh in place, keeping the scroll position.
+  revalidatePath(`/issue/${token}`);
 }
