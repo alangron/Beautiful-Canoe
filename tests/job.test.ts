@@ -9,6 +9,7 @@ import type { OutgoingEmail } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
 import { matchSkiddle, type SkiddleEvent } from "@/lib/gigs/skiddle";
+import { type JamBaseEvent, matchJamBase } from "@/lib/gigs/jambase";
 
 const NOW = new Date("2026-12-05T08:00:00Z"); // a Saturday
 
@@ -172,6 +173,43 @@ describe("daily job and issue", () => {
     await runDaily(db, withCity, later);
     issue = (await loadIssue(db, "tok", later))!;
     expect(issue.justAnnounced.map((g) => g.artist)).toEqual(["Armand Hammer"]);
+  });
+
+  it("searches JamBase once a week per city and merges its gigs", async () => {
+    await addReader();
+    const events: JamBaseEvent[] = [
+      {
+        name: "Protomartyr at Leadmill",
+        startDate: "2027-02-11T19:00:00",
+        eventStatus: "scheduled",
+        location: { name: "Leadmill", geo: { latitude: 53.37, longitude: -1.46 }, address: { addressLocality: "Sheffield", addressCountry: { identifier: "GB" } } },
+        offers: [
+          { url: "https://viagogo.example/x", category: "ticketingLinkPrimary", seller: { identifier: "viagogo" } },
+          { url: "https://link.dice.fm/abc", category: "ticketingLinkPrimary", seller: { identifier: "dice" } },
+        ],
+        performer: [{ name: "Converge" }],
+      },
+    ];
+    let calls = 0;
+    const withJb: Sources = {
+      ...fake,
+      cityGigs: async () => [],
+      weeklyCityGigs: async (_c, _f, _t, followed, until) => {
+        calls++;
+        return matchJamBase(events, followed, until);
+      },
+    };
+    await runDaily(db, withJb, NOW);
+    const firstCalls = calls;
+    expect(firstCalls).toBeGreaterThan(0);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    const g = issue.comingUp.find((x) => x.artist === "Converge" && x.venue.startsWith("Leadmill"));
+    expect(g?.link).toBe("https://link.dice.fm/abc");
+    expect(issue.justAnnounced).toEqual([]);
+    await runDaily(db, withJb, new Date(NOW.getTime() + 3 * 86400000));
+    expect(calls).toBe(firstCalls); // not again within the week
+    await runDaily(db, withJb, new Date(NOW.getTime() + 8 * 86400000));
+    expect(calls).toBe(firstCalls * 2);
   });
 
   it("builds release radar, out-now reviews and the Watch section", async () => {

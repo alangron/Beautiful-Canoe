@@ -3,6 +3,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
+import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
@@ -21,7 +22,7 @@ import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyDb = PgDatabase<PgQueryResultHKT, typeof schema, any>;
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases } = schema;
+const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, citySearches } = schema;
 
 const DAY = 86_400_000;
 /** Hometown picks look this far ahead. */
@@ -42,6 +43,8 @@ export type Sources = {
     allActsUntil?: string,
     stats?: Record<string, number>,
   ) => Promise<FoundGig[]>;
+  /** A slower city-wide source with a monthly call limit (JamBase), searched once a week per city. Optional. */
+  weeklyCityGigs?: Sources["cityGigs"];
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
@@ -72,6 +75,11 @@ export const liveSources: Sources = {
       stats.withArtists = events.filter((e) => (e.artists ?? []).length > 0).length;
     }
     return matchSkiddle(events, followed, allActsUntil);
+  },
+  weeklyCityGigs: async (city, from, to, followed, allActsUntil, stats) => {
+    const events = await jambaseCityEvents(city, from, to);
+    if (stats) stats.jambaseEvents = events.length;
+    return matchJamBase(events, followed, allActsUntil);
   },
   topAlbums: (user) => userTopAlbums(user),
   artistAlbums: (name) => artistTopAlbums(name),
@@ -247,12 +255,33 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     const byKey = new Map(names.map((a) => [a.key, a.name]));
     const from = now.toISOString().slice(0, 10);
     const to = new Date(now.getTime() + 365 * DAY).toISOString().slice(0, 10);
+    const weekAgoSearch = new Date(now.getTime() - 7 * DAY);
+    const lastSearched = src.weeklyCityGigs
+      ? new Map(
+          (await db.select().from(citySearches).where(eq(citySearches.source, "jambase"))).map((r) => [r.cityKey, r.searchedAt]),
+        )
+      : new Map<string, Date>();
     for (const key of cityKeys) {
       const city = cityByKey(key);
       if (!city) continue;
       try {
         const stats: Record<string, number> = {};
-        const found = dedupe(await src.cityGigs(city, from, to, byKey, homeCities.has(key) ? picksUntil : undefined, stats));
+        const until = homeCities.has(key) ? picksUntil : undefined;
+        let found = await src.cityGigs(city, from, to, byKey, until, stats);
+        const last = lastSearched.get(key);
+        if (src.weeklyCityGigs && (!last || last < weekAgoSearch)) {
+          try {
+            const weekly = await src.weeklyCityGigs(city, from, to, byKey, until, stats);
+            found = [...found, ...weekly];
+            await db
+              .insert(citySearches)
+              .values({ source: "jambase", cityKey: key, searchedAt: now })
+              .onConflictDoUpdate({ target: [citySearches.source, citySearches.cityKey], set: { searchedAt: now } });
+          } catch (e) {
+            report.errors.push(`jambase ${key}: ${(e as Error).message}`);
+          }
+        }
+        found = dedupe(found);
         stats.followedGigs = found.filter((g) => byKey.has(g.artistKey)).length;
         stats.pickGigs = found.length - stats.followedGigs;
         report.cityStats[key] = stats;
@@ -278,7 +307,8 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
           );
         const firstSeen = seen.n > 0 ? now : new Date(0);
         for (const g of found) {
-          await saveGig(g, now, firstSeen);
+          // JamBase's first search of a city is old news too, even where Skiddle has already been searched.
+          await saveGig(g, now, g.source === "jambase" && !last ? new Date(0) : firstSeen);
           report.gigs++;
         }
         report.cities++;
