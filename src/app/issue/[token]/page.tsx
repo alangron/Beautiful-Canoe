@@ -480,6 +480,40 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
               </ul>
             </>
           )}
+          {issue.likePicks.length > 0 && (
+            <>
+              <h3 className="sub">If you like…</h3>
+              <p className="src intro">
+                Acts playing {issue.cities[0]?.name} in the next six months that Last.fm listeners call similar to artists you
+                play a lot.
+              </p>
+              <ul className="list">
+                {issue.likePicks.map((p) => (
+                  <li key={`${p.artist}-${p.date}`} className="gap">
+                    <div className="who">
+                      {p.artist}
+                      <time>
+                        {fmtGigDate(p.date)} · {p.venue}
+                      </time>
+                    </div>
+                    <span className="hl">If you like {p.because}</span>
+                    <div className="plays">Recommended because you play a lot of {p.because}.</div>
+                    <span className="listen">
+                      <a className="dz" href={p.deezerUrl}>Listen on Deezer ↗</a>
+                      <a className="dz" href={p.spotifyUrl}>Listen on Spotify ↗</a>
+                    </span>{" "}
+                    {p.link ? (
+                      <a className="dz" href={p.link} rel="noopener sponsored">
+                        Tickets ↗
+                      </a>
+                    ) : null}
+                    {p.soldOut && <span className="so">SOLD OUT</span>}
+                    <GoingButton token={token} gigId={p.gigId} going={p.going} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       </section>
 

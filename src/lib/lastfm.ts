@@ -118,6 +118,13 @@ export async function userTopAlbums(user: string, f: Fetch = fetch, period: "ove
   return list.map((a) => ({ artist: a.artist.name, title: a.name, plays: Number(a.playcount) }));
 }
 
+/** Artists Last.fm calls similar, with its 0–1 match score. */
+export async function similarArtists(name: string, f: Fetch = fetch): Promise<{ name: string; match: number }[]> {
+  const body = await call({ method: "artist.getsimilar", artist: name, autocorrect: "1", limit: "50" }, f);
+  const list: { name: string; match: string }[] = body.similarartists?.artist ?? [];
+  return list.map((a) => ({ name: a.name, match: Number(a.match) })).filter((a) => a.name && a.match > 0);
+}
+
 /** An artist's most popular albums on Last.fm, used as the list of albums to check for acclaim. */
 export async function artistTopAlbums(name: string, f: Fetch = fetch): Promise<string[]> {
   const body = await call({ method: "artist.gettopalbums", artist: name, autocorrect: "1", limit: "15" }, f);

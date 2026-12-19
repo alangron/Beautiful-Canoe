@@ -282,6 +282,25 @@ describe("daily job and issue", () => {
     expect(issue.comingUp.map((g) => g.artist)).not.toContain("Big Thief"); // not one of the reader's artists
   });
 
+  it("suggests gigs by acts similar to the reader's artists, saying which artist", async () => {
+    await addReader();
+    const events: SkiddleEvent[] = [
+      { eventname: "Modern Woman", date: "2027-01-29", link: "https://www.skiddle.com/e/7", venue: { name: "Yellow Arch", town: "Sheffield", latitude: "53.38", longitude: "-1.48" }, artists: [{ name: "Modern Woman" }] },
+      { eventname: "Weak Match", date: "2027-01-30", venue: { name: "Yellow Arch", town: "Sheffield", latitude: "53.38", longitude: "-1.48" }, artists: [{ name: "Weak Match" }] },
+    ];
+    const src: Sources = {
+      ...fake,
+      cityGigs: async (_c, _f, _t, followed, until) => matchSkiddle(events, followed, until),
+      releases: async () => [],
+      similar: async (name) => (name === "Geese" ? [{ name: "Modern Woman", match: 0.6 }, { name: "Weak Match", match: 0.1 }] : []),
+    };
+    await runDaily(db, src, NOW);
+    const extra = await runExtra(db, src, NOW);
+    expect(extra.similar).toBeGreaterThan(0);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.likePicks.map((p) => [p.artist, p.because, p.venue])).toEqual([["Modern Woman", "Geese", "Yellow Arch"]]);
+  });
+
   it("lists gigs the reader is going to under Your tickets", async () => {
     await addReader();
     const events: SkiddleEvent[] = [

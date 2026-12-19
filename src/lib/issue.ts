@@ -18,6 +18,8 @@ export type IssueArtist = {
   /** When tags and gigs were last looked up; null = not yet (a new reader's issue is still being built). */
   tagsAt?: Date | null;
   gigsAt?: Date | null;
+  /** Last.fm's similar artists (keys, 0–1 match), for "If you like X". */
+  similar?: { key: string; match: number }[];
 };
 export type IssueArticle = {
   url: string;
@@ -61,6 +63,20 @@ export type Pick = {
   /** The gig's id, for "I'm going". */
   gigId: string;
   going: boolean;
+};
+/** A gig in the home city by an act similar to one the reader plays a lot: "If you like X". */
+export type LikePick = {
+  artist: string;
+  /** The reader's own artist this act is similar to. */
+  because: string;
+  date: string;
+  venue: string;
+  link: string | null;
+  soldOut: boolean;
+  gigId: string;
+  going: boolean;
+  deezerUrl: string;
+  spotifyUrl: string;
 };
 export type IssueGig = {
   id: string;
@@ -197,6 +213,8 @@ export type Issue = {
   watch: Headline[];
   /** Acclaimed acts playing the home city in the next PICKS_DAYS days. */
   picks: Pick[];
+  /** Home-city gigs by acts similar to the reader's top artists. */
+  likePicks: LikePick[];
   /** All-time favourite albums barely played in the past 12 months. */
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
@@ -222,6 +240,10 @@ export const OUT_NOW_DAYS = 14;
 export const WATCH_DAYS = 14;
 export const PICKS_DAYS = 182;
 export const PICKS_PER_ISSUE = 8;
+/** If you like X: from the reader's top LIKE_TOP_ARTISTS artists, Last.fm match at least LIKE_MIN_MATCH, up to LIKE_PER_ISSUE gigs. */
+export const LIKE_TOP_ARTISTS = 30;
+export const LIKE_MIN_MATCH = 0.25;
+export const LIKE_PER_ISSUE = 6;
 
 export function deezerSearch(artist: string, album: string): string {
   return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`)}/album`;
@@ -499,6 +521,48 @@ export function buildIssue(input: {
     }
   }
 
+  // If you like X: home-city gigs by acts Last.fm calls similar to one of the reader's top artists.
+  const likePicks: LikePick[] = [];
+  if (home) {
+    const topKeys = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!).slice(0, LIKE_TOP_ARTISTS);
+    const best = new Map<string, { because: string; score: number }>();
+    for (const k of topKeys) {
+      for (const sim of byKey.get(k)?.similar ?? []) {
+        if (sim.match < LIKE_MIN_MATCH || weight.has(sim.key)) continue;
+        const score = sim.match * weight.get(k)!;
+        const cur = best.get(sim.key);
+        if (!cur || score > cur.score) best.set(sim.key, { because: nameOf(k), score });
+      }
+    }
+    const names = new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a]));
+    const alreadyPicked = new Set(picks.map((p) => artistKey(p.artist)));
+    const picksUntil = new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10);
+    const found = new Map<string, { g: IssueGig; because: string; score: number }>();
+    for (const g of input.homeGigs ?? []) {
+      const b = best.get(g.artistKey);
+      if (!b || g.date < today || g.date > picksUntil || alreadyPicked.has(g.artistKey) || !matchCity(g, [home])) continue;
+      const cur = found.get(g.artistKey);
+      if (!cur || g.date < cur.g.date) found.set(g.artistKey, { g, ...b });
+    }
+    for (const { g, because } of [...found.values()].sort((a, b) => b.score - a.score).slice(0, LIKE_PER_ISSUE)) {
+      const a = names.get(g.artistKey);
+      if (!a || (reader.hideKids && isKidsOrXmas(a.name, a.tags))) continue;
+      likePicks.push({
+        artist: a.name,
+        because,
+        date: g.date,
+        venue: g.venue,
+        link: ticketLink(g.ticketUrl, rules),
+        soldOut: g.soldOut,
+        gigId: g.id,
+        going: goingIds.has(g.id),
+        deezerUrl: `https://www.deezer.com/search/${encodeURIComponent(a.name)}/artist`,
+        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(a.name)}/artists`,
+      });
+    }
+    likePicks.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   // Your tickets: every upcoming gig the reader marked, whoever is playing and wherever.
   const allNames = new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a.name]));
   const yourTickets: GigRow[] = (input.goingGigs ?? [])
@@ -520,6 +584,7 @@ export function buildIssue(input: {
 
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
   return {
+    likePicks,
     rediscover,
     yourTickets,
     outNow,

@@ -180,6 +180,18 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     );
     text.push(`${home} picks:`, ...issue.picks.map((p) => `- ${p.date} ${p.artist} (${p.album.title}) ${p.link ?? ""}`));
   }
+  if (issue.likePicks.length) {
+    body.push(
+      intro(`If you like…: acts playing ${issue.cities[0]?.name ?? "your city"} that are similar to artists you play a lot`),
+      ...issue.likePicks.map((p) =>
+        item(
+          `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">If you like ${esc(p.because)}</div>${deezer(p.deezerUrl, p.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
+        ),
+      ),
+    );
+    text.push("If you like:", ...issue.likePicks.map((p) => `- ${p.date} ${p.artist} (if you like ${p.because}) ${p.link ?? ""}`));
+  }
+
   const checkedCount = issue.covered.length + issue.nothingNew.length;
   body.push(
     `<p style="font-family:${SANS};font-size:13px;color:#666;margin:24px 0 0">This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you. ${link(`${links.issueUrl}#artists`, "See which", "color:#666")}</p>`,
