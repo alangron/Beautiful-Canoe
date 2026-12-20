@@ -1,4 +1,5 @@
 import { geniusConfigured, geniusSongUrl, parseLyrics } from "@/lib/genius";
+import { getSongBpm, getSongBpmConfigured } from "@/lib/getsongbpm";
 import { lrclibLyrics } from "@/lib/lrclib";
 import { lookupPosterAlbum } from "@/lib/poster/lookup";
 
@@ -61,6 +62,12 @@ export async function GET(request: Request) {
     return `${l.length} lyric characters`;
   });
 
+  const getsongbpm = await step(async () => {
+    if (!getSongBpmConfigured()) throw new Error("GETSONGBPM_API_KEY is not set on this deployment");
+    const bpm = await getSongBpm(artist, track);
+    if (!bpm) throw new Error("no matching song with a tempo");
+    return `bpm ${bpm}`;
+  });
   const album = await step(async () => {
     const t0 = Date.now();
     const a = await lookupPosterAlbum(artist, albumTitle);
@@ -70,7 +77,7 @@ export async function GET(request: Request) {
   });
 
   return Response.json(
-    { artist, track, deezerSearch, deezerTrack, geniusSearch, geniusPage, lrclib, album },
+    { artist, track, deezerSearch, deezerTrack, geniusSearch, geniusPage, lrclib, getsongbpm, album },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
