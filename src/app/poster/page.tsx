@@ -1,0 +1,29 @@
+import type { Metadata } from "next";
+import { PosterMaker } from "./poster-maker";
+
+export const metadata: Metadata = {
+  title: "Album poster maker · Beautiful Canoe",
+  description: "Turn up to six favourite albums into a printable data poster: track lengths, song popularity, tempo, vocabulary and words per minute.",
+};
+
+export default function PosterPage() {
+  return (
+    <>
+      <header className="band mast">
+        <div className="wrap">
+          <div className="logo">
+            BEAUTIFUL<span>/</span>CANOE
+          </div>
+          <div className="meta">Album poster maker</div>
+        </div>
+      </header>
+      <section className="band">
+        <div className="wrap">
+          <h1 className="pitch">Your favourite albums, side by side.</h1>
+          <p className="src lede">Type in up to six albums and get a poster that compares them, ready to print at A4 or A3.</p>
+          <PosterMaker />
+        </div>
+      </section>
+    </>
+  );
+}
