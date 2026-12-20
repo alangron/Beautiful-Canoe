@@ -4,7 +4,7 @@ import { lookupPosterAlbum, lookupPosterAlbumById } from "@/lib/poster/lookup";
 // One album means about 20 Deezer calls, a MusicBrainz search and up to three lyric calls per song.
 
 /** Part of every cache key: bump it when a lookup fix should replace albums already cached. */
-const DATA_VERSION = 6;
+const DATA_VERSION = 7;
 export const maxDuration = 60;
 
 /**

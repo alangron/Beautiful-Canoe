@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
+    "mpg123-decoder": "^1.0.3",
     "next": "16.4.6",
     "postgres": "^4.1.1",
     "react": "19.3.0",

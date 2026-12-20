@@ -1,5 +1,6 @@
 import { albumLyricCounts } from "../genius";
 import { getSongBpm, getSongBpmConfigured } from "../getsongbpm";
+import { previewTempo } from "../preview-tempo";
 import { artistKey } from "../text";
 import type { PosterAlbum, PosterTrack } from "./types";
 
@@ -11,7 +12,7 @@ const UA = "BeautifulCanoe/0.2 ( https://beautifulcanoe.app )";
 const core = (t: string) => artistKey(t.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "));
 
 type DzAlbumHit = { id: number; title?: string; record_type?: string; nb_tracks?: number; artist?: { name?: string } };
-type DzTrack = { id: number; title_short?: string; title?: string; duration?: number; rank?: number };
+type DzTrack = { id: number; title_short?: string; title?: string; duration?: number; rank?: number; preview?: string };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -181,6 +182,21 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
         known[i]
           ? Promise.resolve(known[i])
           : getSongBpm(name, t.title_short || t.title || "", f).catch(() => {
+              bpmFailed++;
+              return 0;
+            }),
+    );
+  }
+  // Last resort: measure tempo from Deezer's 30-second preview.
+  if (rawBpms.some((b) => !b)) {
+    const known = rawBpms;
+    rawBpms = await mapLimit(
+      raw.map((t, i) => ({ t, i })),
+      3,
+      ({ t, i }) =>
+        known[i] || !t.preview
+          ? Promise.resolve(known[i])
+          : previewTempo(t.preview, f).catch(() => {
               bpmFailed++;
               return 0;
             }),

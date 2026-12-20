@@ -316,7 +316,7 @@ export function PosterMaker() {
           <a href="https://getsongbpm.com" target="_blank" rel="noopener">
             GetSongBPM
           </a>
-          ; release years from MusicBrainz; lyrics from Genius and LRCLIB.
+          , and otherwise measured from Deezer previews; release years from MusicBrainz; lyrics from Genius and LRCLIB.
         </p>
       </section>
       <section className={s.stage} aria-label="Poster preview">
