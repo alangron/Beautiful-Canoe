@@ -2,14 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { albumColours, dominantColour, WADA_COLORS, WADA_COMBOS } from "@/lib/poster/palette";
-import { POSTER_H, POSTER_W, posterSvgDocument, renderPoster, type RenderOptions } from "@/lib/poster/render";
+import { POSTER_H, POSTER_W, renderPoster, type RenderOptions } from "@/lib/poster/render";
 import type { PosterAlbum, PosterStyle } from "@/lib/poster/types";
 import s from "./poster.module.css";
 
 type Label = { title: string; artist: string; thumb: string | null };
 type Slot = { key: number; label: Label; data: PosterAlbum | null; status: "busy" | "ok" | "err"; msg: string; cc: string | null };
 type Hit = { id: number; title: string; artist: string; cover: string | null; tracks: number; type: string };
-type TitleKind = "none" | "stats" | "custom";
 /** Which album the search box fills: a new one, or the one being changed. */
 type Picking = null | "add" | number;
 
@@ -42,51 +41,6 @@ function coverColour(src: string): Promise<string | null> {
   });
 }
 
-async function fontCss(): Promise<string> {
-  const load = async (file: string) => {
-    const buf = new Uint8Array(await (await fetch(`/poster-fonts/${file}`)).arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-    return btoa(bin);
-  };
-  const [anton, archivo] = await Promise.all([load("anton.woff2"), load("archivo.woff2")]);
-  return (
-    `@font-face{font-family:'Anton';src:url(data:font/woff2;base64,${anton}) format('woff2')}` +
-    `@font-face{font-family:'Archivo';font-weight:100 900;src:url(data:font/woff2;base64,${archivo}) format('woff2')}`
-  );
-}
-
-function save(name: string, blob: Blob) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
-
-/** Renders the poster SVG to a PNG `px` wide (A4 at 300 dpi is 2480, A3 is 3508). */
-function toPng(svg: string, px: number): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-    img.onload = () =>
-      setTimeout(() => {
-        const k = px / POSTER_W,
-          c = document.createElement("canvas");
-        c.width = Math.round(POSTER_W * k);
-        c.height = Math.round(POSTER_H * k);
-        const g = c.getContext("2d");
-        if (!g) return reject(new Error("no canvas"));
-        g.scale(k, k);
-        g.drawImage(img, 0, 0);
-        URL.revokeObjectURL(url);
-        c.toBlob((b) => (b ? resolve(b) : reject(new Error("too large"))), "image/png");
-      }, 100);
-    img.onerror = () => reject(new Error("render failed"));
-    img.src = url;
-  });
-}
-
 export function PosterMaker() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [picking, setPicking] = useState<Picking>(null);
@@ -95,25 +49,26 @@ export function PosterMaker() {
   const [lfmMsg, setLfmMsg] = useState("");
   const [style, setStyle] = useState<PosterStyle>("ivory");
   const [wada, setWada] = useState(0);
-  const [titleKind, setTitleKind] = useState<TitleKind>("none");
-  const [titleText, setTitleText] = useState("");
-  const [exporting, setExporting] = useState("");
-  const [note, setNote] = useState("");
 
   const patch = (key: number, p: Partial<Slot>) => setSlots((ss) => ss.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
   /** Fetches the full poster data for one album and fills its slot. */
-  async function load(key: number, query: string) {
+  async function load(key: number, query: string, quiet = false): Promise<boolean> {
     patch(key, { status: "busy", msg: "" });
     try {
       const res = await fetch(`/api/poster/album?${query}`);
       const body = await res.json();
-      if (!res.ok) return patch(key, { status: "err", msg: body.error ?? "Couldn't load that album.", data: null });
+      if (!res.ok) {
+        if (!quiet) patch(key, { status: "err", msg: body.error ?? "Couldn't load that album.", data: null });
+        return false;
+      }
       const data = body as PosterAlbum;
       const cc = data.cover ? await coverColour(data.cover) : null;
       patch(key, { status: "ok", msg: "", data, cc, label: { title: data.title, artist: data.artist, thumb: data.cover } });
+      return true;
     } catch {
-      patch(key, { status: "err", msg: "Couldn't reach the server. Try again.", data: null });
+      if (!quiet) patch(key, { status: "err", msg: "Couldn't reach the server. Try again.", data: null });
+      return false;
     }
   }
 
@@ -142,11 +97,25 @@ export function PosterMaker() {
       if (!res.ok) {
         setLfmMsg(body.error ?? "Couldn't read that Last.fm account.");
       } else {
-        const top = (body as { artist: string; title: string }[]).slice(0, 4);
-        const fresh: Slot[] = top.map((a) => ({ key: ++uid, label: { title: a.title, artist: a.artist, thumb: null }, data: null, status: "busy", msg: "", cc: null }));
+        // Their most-played albums in order; an album we can't find is swapped for the next one down the list.
+        const list = body as { artist: string; title: string }[];
+        const fresh: Slot[] = list
+          .slice(0, 4)
+          .map((a) => ({ key: ++uid, label: { title: a.title, artist: a.artist, thumb: null }, data: null, status: "busy", msg: "", cc: null }));
+        let next = fresh.length;
         setSlots(fresh);
         setPicking(null);
-        fresh.forEach((x) => void load(x.key, `artist=${encodeURIComponent(x.label.artist)}&album=${encodeURIComponent(x.label.title)}`));
+        const q = (a: { artist: string; title: string }) => `artist=${encodeURIComponent(a.artist)}&album=${encodeURIComponent(a.title)}`;
+        const fill = async (key: number, first: { artist: string; title: string }) => {
+          for (let a = first; ; ) {
+            if (await load(key, q(a), true)) return;
+            const n = list[next++];
+            if (!n) return setSlots((ss) => ss.filter((y) => y.key !== key));
+            a = n;
+            patch(key, { label: { title: n.title, artist: n.artist, thumb: null } });
+          }
+        };
+        fresh.forEach((x, i) => void fill(x.key, list[i]));
       }
     } catch {
       setLfmMsg("Couldn't reach the server. Try again.");
@@ -155,6 +124,7 @@ export function PosterMaker() {
   }
 
   const ready = slots.filter((x) => x.data);
+  const loading = slots.filter((x) => x.status === "busy").length;
   const palette = coloursFor(
     ready.map((x) => x.cc),
     style,
@@ -163,7 +133,7 @@ export function PosterMaker() {
   const opts: RenderOptions = {
     style,
     colours: palette.colours,
-    title: titleKind === "custom" ? { kind: "custom", text: titleText } : titleKind === "stats" ? { kind: "stats" } : null,
+    title: null,
   };
   const inner = renderPoster(
     ready.map((x) => x.data!),
@@ -176,24 +146,9 @@ export function PosterMaker() {
   const combo = WADA_COMBOS[palette.id - 1] ?? [];
   const noLyrics = ready.length > 0 && ready.every((x) => x.data!.words == null);
 
-  async function download(kind: "a4" | "a3") {
-    setExporting(kind);
-    try {
-      const marked = renderPoster(
-        ready.map((x) => x.data!),
-        { ...opts, watermark: true },
-      );
-      const svg = posterSvgDocument(marked, await fontCss());
-      save(`album-poster-${kind}.png`, await toPng(svg, kind === "a4" ? 2480 : 3508));
-    } catch {
-      setNote("Couldn't make that file. Try again, or try the A4 size.");
-    }
-    setExporting("");
-  }
-
   return (
     <div className={s.grid}>
-      <section className={s.panel} aria-label="Poster settings">
+      <section className={s.panel} aria-label="Infographic settings">
         <h2 className={s.h}>Albums</h2>
         {slots.map((x) => (
           <div key={x.key} className={s.album}>
@@ -235,7 +190,7 @@ export function PosterMaker() {
           </button>
         ) : null}
         <ul className={s.tips}>
-          <li>Four or more albums make the best poster.</li>
+          <li>Four or more albums make the best infographic.</li>
           <li>Pick albums that sound quite different from each other, so the charts have contrasts to show.</li>
         </ul>
 
@@ -262,18 +217,6 @@ export function PosterMaker() {
         </form>
         {lfmMsg ? <p className={`${s.note} ${s.err}`}>{lfmMsg}</p> : <p className={s.note}>Fills in your four most-played albums. You can change any of them after.</p>}
         {noLyrics ? <p className={s.note}>No lyrics found for these albums, so vocabulary and words per minute are left off.</p> : null}
-
-        <h2 className={s.h}>Title</h2>
-        <div className={s.seg}>
-          {(["none", "stats", "custom"] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={titleKind === k} onClick={() => setTitleKind(k)}>
-              {k === "none" ? "None" : k === "stats" ? "Stats line" : "My own"}
-            </button>
-          ))}
-        </div>
-        {titleKind === "custom" ? (
-          <input className={s.title} aria-label="Poster title" maxLength={26} value={titleText} onChange={(e) => setTitleText(e.target.value)} />
-        ) : null}
 
         <h2 className={s.h}>Background</h2>
         <div className={s.seg}>
@@ -309,15 +252,6 @@ export function PosterMaker() {
           </button>
         </div>
 
-        <h2 className={s.h}>Download</h2>
-        <div className={s.seg}>
-          {(["a4", "a3"] as const).map((k) => (
-            <button key={k} type="button" disabled={!ready.length || !!exporting} onClick={() => download(k)}>
-              {exporting === k ? "Making…" : `${k.toUpperCase()} download`}
-            </button>
-          ))}
-        </div>
-        {note ? <p className={`${s.note} ${s.err}`}>{note}</p> : null}
         <p className={s.note}>
           Tracks, lengths, tempo, popularity and covers from Deezer, with extra tempo data from{" "}
           <a href="https://getsongbpm.com" target="_blank" rel="noopener">
@@ -326,14 +260,20 @@ export function PosterMaker() {
           , and otherwise measured from Deezer previews; release years from MusicBrainz; lyrics from Genius and LRCLIB.
         </p>
       </section>
-      <section className={s.stage} aria-label="Poster preview">
-        {ready.length ? null : <p className={s.empty}>Add an album and your poster starts here.</p>}
+      <section className={s.stage} aria-label="Infographic preview">
+        {ready.length ? null : <p className={s.empty}>Add an album and your infographic starts here.</p>}
         <div
           className={`${s.poster} ${ready.length ? "" : s.hidden}`}
           role="img"
-          aria-label="Album comparison poster"
+          aria-label="Album comparison infographic"
           dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 ${POSTER_W} ${POSTER_H}" xmlns="http://www.w3.org/2000/svg">${inner}</svg>` }}
         />
+        {loading ? (
+          <div className={s.loading} role="status">
+            <span className={s.bar} />
+            <span className={s.loadingText}>Loading {loading === 1 ? "an album" : `${loading} albums`}…</span>
+          </div>
+        ) : null}
       </section>
     </div>
   );

@@ -11,8 +11,6 @@ export type RenderOptions = {
   colours: string[];
   /** A big title above the key, or a small line of totals, or nothing. */
   title?: { kind: "custom"; text: string } | { kind: "stats" } | null;
-  /** Tile a faint "beautifulcanoe.app" mark across the poster (free downloads; prints go without). */
-  watermark?: boolean;
 };
 
 const W = POSTER_W,
@@ -272,7 +270,8 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
     D.forEach((_, i) => {
       const yy = my + i * rh;
       o += text(mx, yy + rh * 0.68, St[i].vocab == null ? "?" : fmt(vv[i]), { display: true, size: Math.min(24, rh * 0.62), fill: C[i] });
-      o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
+      if (St[i].vocab === 0) o += text(nx + 10, yy + rh * 0.62, "Instrumental", { size: 14, fill: "var(--pm)" });
+      else o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
     });
     o += `<line x1="${nx}" y1="${f1(my)}" x2="${nx}" y2="${f1(my + n * rh)}" stroke="var(--pi)" stroke-width="1.5"/>`;
     my += n * rh + 20;
@@ -402,8 +401,7 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
   return (
     bg +
     `<g transform="translate(${f1((W - W * sc) / 2)} ${f1((H - natural * sc) / 2)}) scale(${sc.toFixed(4)})">${o}</g>` +
-    credit() +
-    (opts.watermark ? watermarkTiles() : "")
+    credit()
   );
 }
 
@@ -448,15 +446,6 @@ export function niceScale(min: number, max: number): { lo: number; hi: number; s
 /** Small corner credit on every poster, so a print on a wall points back to the site. */
 function credit(): string {
   return `<text x="${W - 22}" y="${H - 18}" font-family="Archivo" font-size="12" fill="var(--pm)" text-anchor="end" letter-spacing=".3">powered by <tspan font-weight="800">beautifulcanoe.app</tspan></text>`;
-}
-
-/** Diagonal rows of a faint site mark across the whole page. */
-function watermarkTiles(): string {
-  let marks = "";
-  for (let r = 0, y = -H * 0.6; y < H * 1.6; r++, y += 190) {
-    for (let x = -W * 0.6 + (r % 2) * 230; x < W * 1.6; x += 460) marks += `<text x="${f1(x)}" y="${f1(y)}">beautifulcanoe.app</text>`;
-  }
-  return `<g transform="rotate(-30 ${W / 2} ${H / 2})" font-family="Anton" font-size="34" fill="var(--pi)" opacity=".07" pointer-events="none">${marks}</g>`;
 }
 
 /** A standalone SVG file. Pass @font-face CSS with embedded fonts so it renders the same anywhere. */
