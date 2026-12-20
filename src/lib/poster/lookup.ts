@@ -12,12 +12,32 @@ const core = (t: string) => artistKey(t.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "))
 type DzAlbumHit = { id: number; title?: string; record_type?: string; nb_tracks?: number; artist?: { name?: string } };
 type DzTrack = { id: number; title_short?: string; title?: string; duration?: number; rank?: number };
 
-async function json(f: Fetch, url: string, init?: RequestInit) {
-  const res = await f(url, init);
-  if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
-  const body = await res.json().catch(() => null);
-  if (body?.error) throw new Error(`Deezer ${body.error.message ?? "error"}`);
-  return body;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * GET a JSON API. Deezer allows 50 requests per 5 seconds per address and answers over that with
+ * `{"error":{"code":4}}`, and shared cloud addresses hit that often, so quota errors, 429s, 5xx and
+ * dropped connections are retried with backoff.
+ */
+async function json(f: Fetch, url: string, init?: RequestInit, tries = 5) {
+  for (let i = 0; ; i++) {
+    let retry = false;
+    try {
+      const res = await f(url, init);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body?.error?.code === 4 || body?.error?.code === 700) retry = true;
+        else if (body?.error) throw Object.assign(new Error(`Deezer ${body.error.message ?? "error"}`), { final: true });
+        else return body;
+      } else if (res.status === 429 || res.status >= 500) retry = true;
+      else throw Object.assign(new Error(`${new URL(url).host} ${res.status}`), { final: true });
+    } catch (e) {
+      if ((e as { final?: boolean }).final || i >= tries - 1) throw e;
+      retry = true;
+    }
+    if (retry && i >= tries - 1) throw new Error(`${new URL(url).host} busy`);
+    await wait(600 * 2 ** i + Math.random() * 400);
+  }
 }
 
 /**
@@ -144,7 +164,9 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
   const raw: DzTrack[] = album?.tracks?.data ?? [];
   if (!raw.length) return null;
 
-  const details = await mapLimit(raw, 5, (t) => json(f, `${DEEZER}/track/${t.id}`).catch(() => null));
+  const details = await mapLimit(raw, 3, (t) => json(f, `${DEEZER}/track/${t.id}`).catch(() => null));
+  // Tempo comes only from these calls; if Deezer refused all of them, fail (and so don't cache) rather than draw no tempo.
+  if (details.every((d) => d == null)) throw new Error("Deezer track details unavailable");
   const bpms = fixTempos(details.map((d) => Number(d?.bpm) || 0));
   const topRank = Math.max(...raw.map((t) => t.rank ?? 0), 1);
   const tracks: PosterTrack[] = raw.map((t, i) => ({
@@ -158,7 +180,7 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
   const [year, cover, lyrics] = await Promise.all([
     firstReleaseYear(name, album.title ?? "", f),
     coverDataUri(album.cover_big ?? album.cover_medium, f),
-    albumLyricCounts(name, tracks, f).catch(() => null),
+    albumLyricCounts(name, tracks, f, album.title ?? "").catch(() => null),
   ]);
   const deezerYear = Number(String(album.release_date ?? "").slice(0, 4)) || null;
 

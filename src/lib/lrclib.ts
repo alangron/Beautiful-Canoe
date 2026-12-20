@@ -1,0 +1,31 @@
+type Fetch = typeof fetch;
+
+const LRCLIB = "https://lrclib.net/api";
+const UA = "BeautifulCanoe/0.2 (https://github.com/alangron/Beautiful-Canoe)";
+
+type Entry = { plainLyrics?: string | null; instrumental?: boolean; duration?: number };
+
+const text = (e: Entry | null | undefined) => (e?.instrumental ? "[Instrumental]" : e?.plainLyrics?.trim() || null);
+
+/**
+ * One song's lyrics from LRCLIB (lrclib.net), a free lyrics database with an open API and no key.
+ * Tries an exact match on artist, title, album and length first, then a search; null if it has none.
+ */
+export async function lrclibLyrics(artist: string, title: string, album: string, seconds: number, f: Fetch = fetch): Promise<string | null> {
+  const headers = { "User-Agent": UA };
+  if (seconds > 0 && album) {
+    const exact = new URLSearchParams({ artist_name: artist, track_name: title, album_name: album, duration: String(Math.round(seconds)) });
+    const res = await f(`${LRCLIB}/get?${exact}`, { headers });
+    if (res.ok) {
+      const hit = text(await res.json().catch(() => null));
+      if (hit) return hit;
+    } else if (res.status !== 404) {
+      throw new Error(`LRCLIB ${res.status}`);
+    }
+  }
+  const search = await f(`${LRCLIB}/search?${new URLSearchParams({ artist_name: artist, track_name: title })}`, { headers });
+  if (!search.ok) throw new Error(`LRCLIB ${search.status}`);
+  const list: Entry[] = (await search.json().catch(() => [])) ?? [];
+  const close = list.filter((e) => text(e) && (seconds <= 0 || Math.abs((e.duration ?? 0) - seconds) <= 8));
+  return text(close[0]);
+}

@@ -1,21 +1,26 @@
 import { cacheLife } from "next/cache";
 import { lookupPosterAlbum, lookupPosterAlbumById } from "@/lib/poster/lookup";
 
-// One album means about 20 Deezer calls, a MusicBrainz search and, with Genius, two calls per song.
+// One album means about 20 Deezer calls, a MusicBrainz search and up to three lyric calls per song.
+
+/** Part of every cache key: bump it when a lookup fix should replace albums already cached. */
+const DATA_VERSION = 2;
 export const maxDuration = 60;
 
 /** Cached for a week per artist and title, so a popular album is looked up once, not once per visitor. */
-async function cachedAlbum(artist: string, title: string, genius: boolean) {
+async function cachedAlbum(artist: string, title: string, genius: boolean, version: number) {
   "use cache";
   cacheLife("weeks");
   void genius; // part of the cache key: adding a Genius token refreshes albums looked up without it
+  void version;
   return lookupPosterAlbum(artist, title);
 }
 
-async function cachedAlbumById(id: number, genius: boolean) {
+async function cachedAlbumById(id: number, genius: boolean, version: number) {
   "use cache";
   cacheLife("weeks");
   void genius;
+  void version;
   return lookupPosterAlbumById(id);
 }
 
@@ -29,7 +34,7 @@ export async function GET(request: Request) {
   if (params.has("id")) {
     if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "Bad album id." }, { status: 400 });
     try {
-      const data = await cachedAlbumById(id, !!process.env.GENIUS_API_KEY);
+      const data = await cachedAlbumById(id, !!process.env.GENIUS_API_KEY, DATA_VERSION);
       if (!data) return Response.json({ error: "Deezer doesn't have that album any more." }, { status: 404 });
       return Response.json(data);
     } catch (e) {
@@ -41,7 +46,7 @@ export async function GET(request: Request) {
   const album = (params.get("album") ?? "").trim().slice(0, 160);
   if (!artist || !album) return Response.json({ error: "Give an artist and an album." }, { status: 400 });
   try {
-    const data = await cachedAlbum(artist.toLowerCase(), album.toLowerCase(), !!process.env.GENIUS_API_KEY);
+    const data = await cachedAlbum(artist.toLowerCase(), album.toLowerCase(), !!process.env.GENIUS_API_KEY, DATA_VERSION);
     if (!data) return Response.json({ error: "We couldn't find that album on Deezer. Check the spelling." }, { status: 404 });
     return Response.json(data);
   } catch (e) {
