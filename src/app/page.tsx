@@ -68,7 +68,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
               <b>Gaps in your collection</b>Acclaimed albums by artists you love but have barely played.
             </li>
             <li>
-              <b>Gigs</b>Your artists in your home city and two more, plus acclaimed acts coming to town. UK cities only for now.
+              <b>Gigs</b>Your artists in your home city and two more, plus acclaimed acts coming to town.
             </li>
           </ul>
           <Suspense>
