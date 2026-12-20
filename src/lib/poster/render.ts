@@ -258,43 +258,35 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
     my += 58;
   }
 
-  /* vocabulary: nested circles, area by unique words */
+  /* vocabulary: a vertical scale read top (most unique words) to bottom, a dot per album, both ends labelled */
   if (St.some((s) => s.vocab != null)) {
     sub("Vocabulary");
-    const vv = St.map((s) => s.vocab ?? 0),
-      vmax = Math.max(...vv, 1),
-      Rv = Math.min(mw / 2, 130),
-      vcx = mx + mw / 2,
-      vb = my + Rv * 2 + 4,
-      order = D.map((_, i) => i).sort((a, b) => vv[b] - vv[a]),
-      rOf = (i: number) => Math.max(3, Math.sqrt(vv[i] / vmax) * Rv);
-    order.forEach((i) => {
-      const r = rOf(i);
-      o += `<circle cx="${f1(vcx)}" cy="${f1(vb - r)}" r="${f1(r)}" fill="${C[i]}" stroke="${P.bg}" stroke-width="2"/>`;
-    });
-    let lastY = -1e9,
-      lastSide = -1e9;
-    order.forEach((i, q) => {
-      const r = rOf(i),
-        topY = vb - 2 * r,
-        label = St[i].vocab != null ? fmt(vv[i]) : "?";
-      const inside = (yy: number) =>
-        `<text x="${f1(vcx)}" y="${f1(yy)}" font-family="Archivo" font-size="13" font-weight="800" text-anchor="middle" fill="${inkOn(C[i])}">${label}</text>`;
-      if (q === order.length - 1 && q > 0 && 2 * r > 30) o += inside(vb - r + 5);
-      else if (topY - lastY >= 22 && 2 * r > 24) {
-        lastY = topY;
-        o += inside(topY + 18);
-      } else {
-        const ly = Math.max(topY + 4, lastSide + 16),
-          lx = vcx + Rv + 8;
-        lastSide = ly;
-        o +=
-          `<line x1="${f1(vcx)}" y1="${f1(topY + 1)}" x2="${f1(lx - 3)}" y2="${f1(ly - 4)}" stroke="var(--pi)" stroke-width="1"/>` +
-          `<circle cx="${f1(vcx)}" cy="${f1(topY + 1)}" r="2" fill="var(--pi)"/>` +
-          text(lx, ly, label, { size: 13, weight: 800, fill: C[i] });
-      }
-    });
-    my = vb + 20;
+    const known = St.flatMap((s, i) => (s.vocab != null ? [{ i, v: s.vocab }] : [])),
+      { lo, hi, step } = niceScale(Math.min(...known.map((k) => k.v)), Math.max(...known.map((k) => k.v))),
+      top = my + 14,
+      Hv = 210,
+      lx = mx + 70,
+      yOf = (v: number) => top + ((hi - v) / (hi - lo)) * Hv;
+    o += `<line x1="${lx}" y1="${f1(top)}" x2="${lx}" y2="${f1(top + Hv)}" stroke="var(--pi)" stroke-width="2"/>`;
+    for (let t = lo; t <= hi + 1e-9; t += step) {
+      const yy = yOf(t);
+      o += `<line x1="${lx - 7}" y1="${f1(yy)}" x2="${lx}" y2="${f1(yy)}" stroke="var(--pm)"/>`;
+      o += text(lx - 12, yy + 4, fmt(t), { size: 12, anchor: "end", fill: "var(--pm)" });
+    }
+    // labels to the right, nudged apart when albums are close; a short leader joins each to its dot
+    let last = -1e9;
+    [...known]
+      .sort((x, y) => y.v - x.v)
+      .forEach(({ i, v }) => {
+        const yy = yOf(v),
+          ly = Math.max(yy + 5, last + 18);
+        last = ly;
+        if (Math.abs(ly - 5 - yy) > 2)
+          o += `<line x1="${lx + 10}" y1="${f1(yy)}" x2="${lx + 24}" y2="${f1(ly - 5)}" stroke="var(--pm)" stroke-width="1"/>`;
+        o += `<circle cx="${lx}" cy="${f1(yy)}" r="8" fill="${C[i]}" stroke="${P.bg}" stroke-width="2"/>`;
+        o += text(lx + 28, ly, fmt(v), { size: 15, weight: 800, fill: C[i] });
+      });
+    my = Math.max(top + Hv, last) + 30;
   }
 
   /* tempo: each wave changes speed track by track; faint ticks mark where tracks change */
@@ -431,6 +423,26 @@ export function timelineScale(lo: number, hi: number): { y0: number; y1: number;
   const y0 = Math.floor(lo / step) * step - (lo % step === 0 ? step : 0);
   const y1 = Math.ceil(hi / step) * step + (hi % step === 0 ? step : 0);
   return { y0, y1, step };
+}
+
+/**
+ * A readable vertical scale for counts: four to six ticks at 1, 2 or 5 times a power of ten,
+ * padded a tick past the data, and at least a fifth of the top value tall so near-equal albums
+ * aren't stretched to look far apart.
+ */
+export function niceScale(min: number, max: number): { lo: number; hi: number; step: number } {
+  const span = Math.max(max - min, max * 0.2, 10);
+  const raw = span / 4,
+    pow = 10 ** Math.floor(Math.log10(raw)),
+    step = [1, 2, 5, 10].map((m) => m * pow).find((x) => x >= raw) ?? 10 * pow;
+  const mid = (min + max) / 2;
+  let lo = Math.floor((Math.min(min, mid - span / 2) - step / 2) / step) * step,
+    hi = Math.ceil((Math.max(max, mid + span / 2) + step / 2) / step) * step;
+  if (lo < 0) {
+    hi -= lo;
+    lo = 0;
+  }
+  return { lo, hi, step };
 }
 
 /** A standalone SVG file. Pass @font-face CSS with embedded fonts so it renders the same anywhere. */
