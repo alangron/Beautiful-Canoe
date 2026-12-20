@@ -258,35 +258,22 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
     my += 58;
   }
 
-  /* vocabulary: a vertical scale read top (most unique words) to bottom, a dot per album, both ends labelled */
+  /* vocabulary: horizontal bars from zero, longer for more unique words, stacked down the column with the count first */
   if (St.some((s) => s.vocab != null)) {
     sub("Vocabulary");
-    const known = St.flatMap((s, i) => (s.vocab != null ? [{ i, v: s.vocab }] : [])),
-      { lo, hi, step } = niceScale(Math.min(...known.map((k) => k.v)), Math.max(...known.map((k) => k.v))),
-      top = my + 14,
-      Hv = 210,
-      lx = mx + 70,
-      yOf = (v: number) => top + ((hi - v) / (hi - lo)) * Hv;
-    o += `<line x1="${lx}" y1="${f1(top)}" x2="${lx}" y2="${f1(top + Hv)}" stroke="var(--pi)" stroke-width="2"/>`;
-    for (let t = lo; t <= hi + 1e-9; t += step) {
-      const yy = yOf(t);
-      o += `<line x1="${lx - 7}" y1="${f1(yy)}" x2="${lx}" y2="${f1(yy)}" stroke="var(--pm)"/>`;
-      o += text(lx - 12, yy + 4, fmt(t), { size: 12, anchor: "end", fill: "var(--pm)" });
-    }
-    // labels to the right, nudged apart when albums are close; a short leader joins each to its dot
-    let last = -1e9;
-    [...known]
-      .sort((x, y) => y.v - x.v)
-      .forEach(({ i, v }) => {
-        const yy = yOf(v),
-          ly = Math.max(yy + 5, last + 18);
-        last = ly;
-        if (Math.abs(ly - 5 - yy) > 2)
-          o += `<line x1="${lx + 10}" y1="${f1(yy)}" x2="${lx + 24}" y2="${f1(ly - 5)}" stroke="var(--pm)" stroke-width="1"/>`;
-        o += `<circle cx="${lx}" cy="${f1(yy)}" r="8" fill="${C[i]}" stroke="${P.bg}" stroke-width="2"/>`;
-        o += text(lx + 28, ly, fmt(v), { size: 15, weight: 800, fill: C[i] });
-      });
-    my = Math.max(top + Hv, last) + 30;
+    my += 6;
+    const vv = St.map((s) => s.vocab ?? 0),
+      vmax = Math.max(...vv, 1),
+      rh = Math.min(38, 220 / n),
+      nx = mx + 64,
+      nw = R - nx;
+    D.forEach((_, i) => {
+      const yy = my + i * rh;
+      o += text(mx, yy + rh * 0.68, St[i].vocab == null ? "?" : fmt(vv[i]), { display: true, size: Math.min(24, rh * 0.62), fill: C[i] });
+      o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
+    });
+    o += `<line x1="${nx}" y1="${f1(my)}" x2="${nx}" y2="${f1(my + n * rh)}" stroke="var(--pi)" stroke-width="1.5"/>`;
+    my += n * rh + 20;
   }
 
   /* tempo: each wave changes speed track by track; faint ticks mark where tracks change */
