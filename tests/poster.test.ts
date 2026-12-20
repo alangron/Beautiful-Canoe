@@ -226,3 +226,20 @@ describe("GetSongBPM fallback", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe("estimateTempo", () => {
+  const clicks = (bpm: number, sr = 22050, secs = 20) => {
+    const x = new Float32Array(sr * secs);
+    const every = (60 / bpm) * sr;
+    for (let t = 0; t < x.length; t += every) for (let k = 0; k < 400; k++) x[Math.floor(t) + k] = Math.sin(k * 0.6) * Math.exp(-k / 80);
+    return x;
+  };
+  it("finds the pulse of a click track", async () => {
+    const { estimateTempo } = await import("../src/lib/preview-tempo");
+    for (const bpm of [90, 124, 150]) expect(Math.abs(estimateTempo(clicks(bpm), 22050) - bpm)).toBeLessThanOrEqual(2);
+  });
+  it("returns 0 for silence", async () => {
+    const { estimateTempo } = await import("../src/lib/preview-tempo");
+    expect(estimateTempo(new Float32Array(22050 * 20), 22050)).toBe(0);
+  });
+});
