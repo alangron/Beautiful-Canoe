@@ -289,6 +289,12 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
         amp = 3 + 0.6 * (rowH * 0.38),
         run = St[i].run,
         avg = St[i].bpm || 100;
+      // Deezer has no tempo for some albums: say so rather than draw a made-up wave.
+      if (!St[i].bpm) {
+        o += `<line x1="${x0}" y1="${f1(yy)}" x2="${x1}" y2="${f1(yy)}" stroke="${C[i]}" stroke-width="1.5" stroke-dasharray="3 6" opacity=".7"/>`;
+        o += text(L, yy + 4, "no data", { size: 12, fill: "var(--pm)" });
+        return;
+      }
       let t0 = 0;
       const bounds = d.tracks.map((tr) => {
         t0 += tr.seconds;

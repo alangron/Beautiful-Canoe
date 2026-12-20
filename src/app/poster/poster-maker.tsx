@@ -312,7 +312,11 @@ export function PosterMaker() {
         </div>
         {note ? <p className={`${s.note} ${s.err}`}>{note}</p> : null}
         <p className={s.note}>
-          Tracks, lengths, tempo, popularity and covers from Deezer; release years from MusicBrainz; lyrics from Genius and LRCLIB.
+          Tracks, lengths, tempo, popularity and covers from Deezer, with extra tempo data from{" "}
+          <a href="https://getsongbpm.com" target="_blank" rel="noopener">
+            GetSongBPM
+          </a>
+          ; release years from MusicBrainz; lyrics from Genius and LRCLIB.
         </p>
       </section>
       <section className={s.stage} aria-label="Poster preview">

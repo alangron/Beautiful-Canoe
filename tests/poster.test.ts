@@ -1,3 +1,4 @@
+import { getSongBpm } from "@/lib/getsongbpm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { albumLyricCounts, lyricWords, parseLyrics } from "@/lib/genius";
 import { albumColours, contrast, dominantColour, THEMES, wadaPalette } from "@/lib/poster/palette";
@@ -116,9 +117,13 @@ describe("lyrics", () => {
     expect(counts).toMatchObject({ words: 8, vocab: 3, found: 1 });
   });
 
-  it("does nothing without a Genius token", async () => {
+  it("gives null when no source has lyrics (no Genius token, LRCLIB has none)", async () => {
     vi.stubEnv("GENIUS_API_KEY", "");
-    expect(await albumLyricCounts("A", [{ title: "x", seconds: 1 }], fetch)).toBeNull();
+    const f = (async (input: string | URL) => {
+      expect(String(input)).toContain("lrclib.net");
+      return String(input).includes("/search") ? Response.json([]) : new Response("", { status: 404 });
+    }) as typeof fetch;
+    expect(await albumLyricCounts("A", [{ title: "x", seconds: 1 }], f, "Album")).toBeNull();
   });
 });
 
@@ -187,5 +192,25 @@ describe("Deezer lookup", () => {
   it("looking up a missing album id gives null", async () => {
     const f = (async () => Response.json({ error: { type: "DataException", message: "no data", code: 800 } })) as unknown as typeof fetch;
     expect(await lookupPosterAlbumById(99, f)).toBeNull();
+  });
+});
+
+describe("GetSongBPM fallback", () => {
+  it("returns the tempo of the matching song, and 0 without a key", async () => {
+    const f = (async (input: string | URL) => {
+      const url = String(input);
+      expect(url).toContain("api_key=k");
+      return Response.json({
+        search: [
+          { title: "Total Football", tempo: "156", artist: { name: "Someone Else" } },
+          { title: "Total Football", tempo: "174", artist: { name: "Parquet Courts" } },
+        ],
+      });
+    }) as typeof fetch;
+    vi.stubEnv("GETSONGBPM_API_KEY", "");
+    expect(await getSongBpm("Parquet Courts", "Total Football", f)).toBe(0);
+    vi.stubEnv("GETSONGBPM_API_KEY", "k");
+    expect(await getSongBpm("Parquet Courts", "Total Football", f)).toBe(174);
+    vi.unstubAllEnvs();
   });
 });
