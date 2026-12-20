@@ -231,6 +231,10 @@ export function PosterMaker() {
             + Add an album
           </button>
         ) : null}
+        <ul className={s.tips}>
+          <li>Four or more albums make the best poster.</li>
+          <li>Pick albums that sound quite different from each other, so the charts have contrasts to show.</li>
+        </ul>
 
         <h2 className={s.h}>Or use your Last.fm</h2>
         <form
