@@ -88,6 +88,37 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
   return out;
 }
 
+/** One album in the picker's search results. */
+export type AlbumHit = { id: number; title: string; artist: string; cover: string | null; tracks: number; type: string };
+
+/** Search-as-you-type results from Deezer: albums and EPs, best matches first, one row per album. */
+export async function searchAlbums(q: string, f: Fetch = fetch): Promise<AlbumHit[]> {
+  const body = await json(f, `${DEEZER}/search/album?limit=25&q=${encodeURIComponent(q)}`);
+  // One row per album: a plain edition replaces "(Remastered)" or "(Deluxe)" in the same spot, and singles go.
+  const byKey = new Map<string, number>();
+  const out: AlbumHit[] = [];
+  for (const h of (body?.data ?? []) as (DzAlbumHit & { cover_medium?: string })[]) {
+    if (!h.id || !h.title || h.record_type === "single") continue;
+    const artist = h.artist?.name ?? "";
+    const key = `${artistKey(artist)}|${core(h.title)}`;
+    const hit: AlbumHit = {
+      id: h.id,
+      title: h.title,
+      artist,
+      cover: typeof h.cover_medium === "string" && h.cover_medium.startsWith("https://") ? h.cover_medium : null,
+      tracks: h.nb_tracks ?? 0,
+      type: h.record_type ?? "album",
+    };
+    const at = byKey.get(key);
+    if (at === undefined) {
+      byKey.set(key, out.length);
+      out.push(hit);
+    } else if (/[([]/.test(out[at].title) && !/[([]/.test(hit.title)) out[at] = hit;
+  }
+  out.splice(8);
+  return out;
+}
+
 /**
  * Everything the poster needs for one album: tracks, lengths, per-track tempo and popularity and the cover
  * from Deezer; the first release year from MusicBrainz; word counts from Genius lyrics when it is configured.
@@ -100,8 +131,16 @@ export async function lookupPosterAlbum(artist: string, title: string, f: Fetch 
     const loose = await json(f, `${DEEZER}/search/album?limit=25&q=${encodeURIComponent(`${artist} ${title}`)}`);
     hit = pickAlbum(loose?.data ?? [], artist, title);
   }
-  if (!hit) return null;
-  const album = await json(f, `${DEEZER}/album/${hit.id}`);
+  return hit ? lookupPosterAlbumById(hit.id, f) : null;
+}
+
+/** The same as lookupPosterAlbum for a Deezer album id, as picked from searchAlbums. Null if Deezer has no such album. */
+export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promise<PosterAlbum | null> {
+  const album = await json(f, `${DEEZER}/album/${id}`).catch((e: Error) => {
+    if (/no data|not found/i.test(e.message)) return null;
+    throw e;
+  });
+  if (!album) return null;
   const raw: DzTrack[] = album?.tracks?.data ?? [];
   if (!raw.length) return null;
 
@@ -115,16 +154,16 @@ export async function lookupPosterAlbum(artist: string, title: string, f: Fetch 
     bpm: bpms[i],
   }));
 
-  const name = album.artist?.name ?? artist;
+  const name: string = album.artist?.name ?? "";
   const [year, cover, lyrics] = await Promise.all([
-    firstReleaseYear(name, album.title ?? title, f),
+    firstReleaseYear(name, album.title ?? "", f),
     coverDataUri(album.cover_big ?? album.cover_medium, f),
     albumLyricCounts(name, tracks, f).catch(() => null),
   ]);
   const deezerYear = Number(String(album.release_date ?? "").slice(0, 4)) || null;
 
   return {
-    title: album.title ?? title,
+    title: album.title ?? "",
     artist: name,
     year: year ?? deezerYear,
     cover,

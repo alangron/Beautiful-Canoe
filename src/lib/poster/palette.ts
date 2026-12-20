@@ -8,7 +8,7 @@ export const SUNSET = ["#003f5c", "#7a5195", "#ef5675", "#ffa600", "#2a9d8f", "#
 
 export const THEMES: Record<PosterStyle, { bg: string; ink: string; mut: string; grid: string }> = {
   paper: { bg: "#ffffff", ink: "#121212", mut: "#5e5e5e", grid: "#e6e6e6" },
-  ivory: { bg: "#f4f0e8", ink: "#1a1814", mut: "#6a645a", grid: "#e3ddd1" },
+  ivory: { bg: "#ece6da", ink: "#1a1814", mut: "#655f54", grid: "#d9d1c2" },
   night: { bg: "#101012", ink: "#f4f4f4", mut: "#a3a3a8", grid: "#2e2e33" },
 };
 
