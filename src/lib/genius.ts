@@ -1,3 +1,4 @@
+import { lrclibLyrics } from "./lrclib";
 import { artistKey } from "./text";
 
 type Fetch = typeof fetch;
@@ -88,8 +89,27 @@ export async function geniusLyrics(artist: string, title: string, f: Fetch = fet
   return lyrics || null;
 }
 
+/** Where a song's lyrics came from, for the poster's status line and for checking the sources work. */
+export type LyricSource = "genius" | "lrclib";
+
+/** One song's lyrics: Genius when its token is set and the page can be read, otherwise LRCLIB. */
+export async function songLyrics(
+  artist: string,
+  title: string,
+  album: string,
+  seconds: number,
+  f: Fetch = fetch,
+): Promise<{ lyrics: string; source: LyricSource } | null> {
+  if (geniusConfigured()) {
+    const g = await geniusLyrics(artist, title, f).catch(() => null);
+    if (g) return { lyrics: g, source: "genius" };
+  }
+  const l = await lrclibLyrics(artist, title, album, seconds, f).catch(() => null);
+  return l ? { lyrics: l, source: "lrclib" } : null;
+}
+
 /**
- * Word counts for an album's lyrics, four songs at a time. When some songs have no lyrics on Genius,
+ * Word counts for an album's lyrics, four songs at a time. When some songs have no lyrics,
  * `words` is scaled up from the songs found, by running time, so words per minute stays fair;
  * `vocab` counts only what was found. `found` is the number of songs with lyrics.
  */
@@ -97,25 +117,27 @@ export async function albumLyricCounts(
   artist: string,
   tracks: { title: string; seconds: number }[],
   f: Fetch = fetch,
-): Promise<{ words: number; vocab: number; found: number } | null> {
-  if (!geniusConfigured()) return null;
+  album = "",
+): Promise<{ words: number; vocab: number; found: number; sources: Partial<Record<LyricSource, number>> } | null> {
   const all: string[] = [];
+  const sources: Partial<Record<LyricSource, number>> = {};
   let found = 0,
     foundSeconds = 0,
     next = 0;
   async function worker() {
     while (next < tracks.length) {
       const t = tracks[next++];
-      const lyrics = await geniusLyrics(artist, t.title, f).catch(() => null);
-      if (lyrics == null) continue;
+      const hit = await songLyrics(artist, t.title, album, t.seconds, f).catch(() => null);
+      if (!hit) continue;
       found++;
       foundSeconds += t.seconds;
-      if (/^\s*\[?instrumental\]?\s*$/i.test(lyrics)) continue;
-      all.push(...lyricWords(lyrics));
+      sources[hit.source] = (sources[hit.source] ?? 0) + 1;
+      if (/^\s*\[?instrumental\]?\s*$/i.test(hit.lyrics)) continue;
+      all.push(...lyricWords(hit.lyrics));
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
   if (!found) return null;
   const total = tracks.reduce((a, t) => a + t.seconds, 0);
-  return { words: Math.round((all.length * total) / Math.max(foundSeconds, 1)), vocab: new Set(all).size, found };
+  return { words: Math.round((all.length * total) / Math.max(foundSeconds, 1)), vocab: new Set(all).size, found, sources };
 }

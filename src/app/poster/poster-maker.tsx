@@ -254,7 +254,7 @@ export function PosterMaker() {
           </button>
         </form>
         {lfmMsg ? <p className={`${s.note} ${s.err}`}>{lfmMsg}</p> : <p className={s.note}>Fills in your four most-played albums. You can change any of them after.</p>}
-        {noLyrics ? <p className={s.note}>Vocabulary and words per minute appear once Genius lyrics are switched on.</p> : null}
+        {noLyrics ? <p className={s.note}>No lyrics found for these albums, so vocabulary and words per minute are left off.</p> : null}
 
         <h2 className={s.h}>Title</h2>
         <div className={s.seg}>
@@ -312,7 +312,7 @@ export function PosterMaker() {
         </div>
         {note ? <p className={`${s.note} ${s.err}`}>{note}</p> : null}
         <p className={s.note}>
-          Tracks, lengths, tempo, popularity and covers from Deezer; release years from MusicBrainz; lyrics from Genius.
+          Tracks, lengths, tempo, popularity and covers from Deezer; release years from MusicBrainz; lyrics from Genius and LRCLIB.
         </p>
       </section>
       <section className={s.stage} aria-label="Poster preview">

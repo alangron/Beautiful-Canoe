@@ -367,29 +367,28 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
   /* release date: one dot per year, split between albums that share it */
   o += heading(L, y, "Release date");
   const ys = D.map((d) => d.year ?? 2000),
-    y0 = Math.min(...ys) - 3,
-    y1 = Math.max(...ys) + 3,
-    tx = (v: number) => 110 + ((v - y0) / (y1 - y0 || 1)) * (W - 220),
+    { y0, y1, step } = timelineScale(Math.min(...ys), Math.max(...ys)),
+    tx = (v: number) => 90 + ((v - y0) / (y1 - y0)) * (W - 180),
     lineY = y + 96;
-  o += `<line x1="80" y1="${lineY}" x2="${W - 80}" y2="${lineY}" stroke="var(--pi)" stroke-width="2"/>`;
-  for (let dec = Math.ceil(y0 / 10) * 10; dec <= y1; dec += 10)
+  o += `<line x1="${f1(tx(y0))}" y1="${lineY}" x2="${f1(tx(y1))}" y2="${lineY}" stroke="var(--pi)" stroke-width="2"/>`;
+  // Ticks and their years sit under the line, both ends labelled; a year an album already shows above isn't repeated.
+  for (let t = y0; t <= y1; t += step)
     o +=
-      `<line x1="${f1(tx(dec))}" y1="${lineY - 5}" x2="${f1(tx(dec))}" y2="${lineY + 5}" stroke="var(--pm)"/>` +
-      text(tx(dec), lineY - 12, `${dec}s`, { size: 13, anchor: "middle", fill: "var(--pm)" });
+      `<line x1="${f1(tx(t))}" y1="${lineY}" x2="${f1(tx(t))}" y2="${lineY + 7}" stroke="var(--pm)"/>` +
+      (ys.includes(t) ? "" : text(tx(t), lineY + 24, String(t), { size: 12, anchor: "middle", fill: "var(--pm)" }));
+  // Album years stack above the line, out of each other's way.
   const years = [...new Set(ys)].sort((a, b) => a - b),
     placed: { v: number; x: number; w: number }[] = [],
-    LV = [-1, 1, -2, 2, -3, 3];
-  let maxLv = 1;
+    LV = [1, 2, 3];
   years.forEach((yr) => {
     const x = tx(yr),
       lbl = String(yr),
       w = lbl.length * 8 + 14;
-    const lv = LV.find((v) => !placed.some((p) => p.v === v && Math.abs(p.x - x) < (p.w + w) / 2)) ?? LV[placed.length % 6];
+    const lv = LV.find((v) => !placed.some((p) => p.v === v && Math.abs(p.x - x) < (p.w + w) / 2)) ?? LV[placed.length % LV.length];
     placed.push({ v: lv, x, w });
-    maxLv = Math.max(maxLv, Math.abs(lv));
-    const yL = lineY + (lv < 0 ? lv * 26 - 8 : lv * 26 + 14);
+    const yL = lineY - lv * 26 - 8;
     o +=
-      `<line x1="${f1(x)}" y1="${lineY}" x2="${f1(x)}" y2="${f1(lv < 0 ? yL + 6 : yL - 14)}" stroke="var(--pi)" stroke-width="1.5"/>` +
+      `<line x1="${f1(x)}" y1="${lineY}" x2="${f1(x)}" y2="${f1(yL + 6)}" stroke="var(--pi)" stroke-width="1.5"/>` +
       text(clamp(x, 70 + w / 2, W - 70 - w / 2), yL, lbl, { size: 14, weight: 600, anchor: "middle" });
   });
   years.forEach((yr) => {
@@ -409,9 +408,27 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
   });
 
   /* fit the page: shrink everything evenly if the content runs taller than A-series */
-  const natural = lineY + maxLv * 26 + 62,
+  const natural = lineY + 62,
     sc = Math.min(1, H / natural);
   return bg + `<g transform="translate(${f1((W - W * sc) / 2)} ${f1((H - natural * sc) / 2)}) scale(${sc.toFixed(4)})">${o}</g>`;
+}
+
+/**
+ * The timeline's range and tick spacing: at least eight years wide so close releases don't spread
+ * across the whole page, padded by a tick each side, with ends on whole ticks.
+ */
+export function timelineScale(lo: number, hi: number): { y0: number; y1: number; step: number } {
+  const MIN_SPAN = 8;
+  if (hi - lo < MIN_SPAN) {
+    const mid = (lo + hi) / 2;
+    lo = Math.floor(mid - MIN_SPAN / 2);
+    hi = lo + MIN_SPAN;
+  }
+  const span = hi - lo;
+  const step = span <= 10 ? 1 : span <= 20 ? 2 : span <= 40 ? 5 : 10;
+  const y0 = Math.floor(lo / step) * step - (lo % step === 0 ? step : 0);
+  const y1 = Math.ceil(hi / step) * step + (hi % step === 0 ? step : 0);
+  return { y0, y1, step };
 }
 
 /** A standalone SVG file. Pass @font-face CSS with embedded fonts so it renders the same anywhere. */

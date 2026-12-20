@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { albumLyricCounts, lyricWords, parseLyrics } from "@/lib/genius";
 import { albumColours, contrast, dominantColour, THEMES, wadaPalette } from "@/lib/poster/palette";
 import { fixTempos, lookupPosterAlbum, lookupPosterAlbumById, pickAlbum, searchAlbums } from "@/lib/poster/lookup";
-import { POSTER_H, renderPoster } from "@/lib/poster/render";
+import { POSTER_H, renderPoster, timelineScale } from "@/lib/poster/render";
 import type { PosterAlbum } from "@/lib/poster/types";
 
 const album = (title: string, year: number, extra: Partial<PosterAlbum> = {}): PosterAlbum => ({
@@ -41,6 +41,14 @@ describe("wadaPalette", () => {
     const px: number[] = [];
     for (let i = 0; i < 400; i++) px.push(200, 30, 30, 255);
     expect(dominantColour(px)).toBe("#c81e1e");
+  });
+});
+
+describe("timelineScale", () => {
+  it("keeps close releases from filling the page and pads both ends", () => {
+    expect(timelineScale(2012, 2015)).toEqual({ y0: 2008, y1: 2018, step: 1 });
+    expect(timelineScale(1972, 2015)).toEqual({ y0: 1970, y1: 2020, step: 10 });
+    expect(timelineScale(2001, 2013)).toEqual({ y0: 2000, y1: 2014, step: 2 });
   });
 });
 
@@ -105,7 +113,7 @@ describe("lyrics", () => {
       ],
       f,
     );
-    expect(counts).toEqual({ words: 8, vocab: 3, found: 1 });
+    expect(counts).toMatchObject({ words: 8, vocab: 3, found: 1 });
   });
 
   it("does nothing without a Genius token", async () => {
