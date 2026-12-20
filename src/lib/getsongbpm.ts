@@ -20,11 +20,18 @@ export async function getSongBpm(artist: string, title: string, f: Fetch = fetch
   const key = process.env.GETSONGBPM_API_KEY;
   if (!key) return 0;
   const q = new URLSearchParams({ api_key: key, type: "both", lookup: `song:${core(title)} artist:${artist}` });
+  const tried: string[] = [];
   for (const base of BASES) {
-    const res = await f(`${base}/search/?${q}`).catch(() => null);
+    const res = await f(`${base}/search/?${q}`).catch((e: Error) => {
+      tried.push(`${new URL(base).host}: ${e.message}`);
+      return null;
+    });
     if (!res) continue;
-    if (res.status === 404) continue;
-    if (!res.ok) throw new Error(`GetSongBPM ${res.status}`);
+    if (res.status === 404) {
+      tried.push(`${new URL(base).host}: HTTP 404`);
+      continue;
+    }
+    if (!res.ok) throw new Error(`GetSongBPM ${new URL(base).host} HTTP ${res.status}`);
     const body = await res.json().catch(() => null);
     const hits: Hit[] = Array.isArray(body?.search) ? body.search : [];
     const a = artistKey(artist),
@@ -33,5 +40,5 @@ export async function getSongBpm(artist: string, title: string, f: Fetch = fetch
     const bpm = Number(hit?.tempo);
     return Number.isFinite(bpm) && bpm > 0 && bpm < 300 ? bpm : 0;
   }
-  return 0;
+  throw new Error(`GetSongBPM unreachable (${tried.join("; ")})`);
 }
