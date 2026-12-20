@@ -176,14 +176,17 @@ export function PosterMaker() {
   const combo = WADA_COMBOS[palette.id - 1] ?? [];
   const noLyrics = ready.length > 0 && ready.every((x) => x.data!.words == null);
 
-  async function download(kind: "svg" | "a4" | "a3") {
+  async function download(kind: "a4" | "a3") {
     setExporting(kind);
     try {
-      const svg = posterSvgDocument(inner, await fontCss());
-      if (kind === "svg") save("album-poster.svg", new Blob([svg], { type: "image/svg+xml" }));
-      else save(`album-poster-${kind}.png`, await toPng(svg, kind === "a4" ? 2480 : 3508));
+      const marked = renderPoster(
+        ready.map((x) => x.data!),
+        { ...opts, watermark: true },
+      );
+      const svg = posterSvgDocument(marked, await fontCss());
+      save(`album-poster-${kind}.png`, await toPng(svg, kind === "a4" ? 2480 : 3508));
     } catch {
-      setNote("Couldn't make that file. Try the SVG instead.");
+      setNote("Couldn't make that file. Try again, or try the A4 size.");
     }
     setExporting("");
   }
@@ -308,9 +311,9 @@ export function PosterMaker() {
 
         <h2 className={s.h}>Download</h2>
         <div className={s.seg}>
-          {(["a4", "a3", "svg"] as const).map((k) => (
+          {(["a4", "a3"] as const).map((k) => (
             <button key={k} type="button" disabled={!ready.length || !!exporting} onClick={() => download(k)}>
-              {exporting === k ? "Making…" : k === "svg" ? "SVG" : `${k.toUpperCase()} print`}
+              {exporting === k ? "Making…" : `${k.toUpperCase()} download`}
             </button>
           ))}
         </div>
