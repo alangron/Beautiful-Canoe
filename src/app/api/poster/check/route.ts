@@ -1,5 +1,5 @@
 import { geniusConfigured, geniusSongUrl, parseLyrics } from "@/lib/genius";
-import { getSongBpm, getSongBpmConfigured } from "@/lib/getsongbpm";
+import { getSongBpm, getSongBpmConfigured, getSongBpmHits } from "@/lib/getsongbpm";
 import { lrclibLyrics } from "@/lib/lrclib";
 import { lookupPosterAlbum } from "@/lib/poster/lookup";
 
@@ -65,7 +65,7 @@ export async function GET(request: Request) {
   const getsongbpm = await step(async () => {
     if (!getSongBpmConfigured()) throw new Error("GETSONGBPM_API_KEY is not set on this deployment");
     const bpm = await getSongBpm(artist, track);
-    if (!bpm) throw new Error("no matching song with a tempo");
+    if (!bpm) throw new Error(`no matching song with a tempo; search said ${await getSongBpmHits(artist, track)}`);
     return `bpm ${bpm}`;
   });
   const album = await step(async () => {

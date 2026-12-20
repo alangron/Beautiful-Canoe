@@ -109,7 +109,8 @@ export async function songLyrics(
     const g = await geniusLyrics(artist, title, f).catch(() => null);
     if (g) return { lyrics: g, source: "genius" };
   }
-  const l = await lrclibLyrics(artist, title, album, seconds, f).catch(() => null);
+  // An LRCLIB failure (not a miss) is thrown, so the album isn't cached as if this song had no lyrics.
+  const l = await lrclibLyrics(artist, title, album, seconds, f);
   return l ? { lyrics: l, source: "lrclib" } : null;
 }
 
@@ -123,16 +124,20 @@ export async function albumLyricCounts(
   tracks: { title: string; seconds: number }[],
   f: Fetch = fetch,
   album = "",
-): Promise<{ words: number; vocab: number; found: number; sources: Partial<Record<LyricSource, number>> } | null> {
+): Promise<{ words: number; vocab: number; found: number; failed: number; sources: Partial<Record<LyricSource, number>> } | null> {
   const all: string[] = [];
   const sources: Partial<Record<LyricSource, number>> = {};
   let found = 0,
+    failed = 0,
     foundSeconds = 0,
     next = 0;
   async function worker() {
     while (next < tracks.length) {
       const t = tracks[next++];
-      const hit = await songLyrics(artist, t.title, album, t.seconds, f).catch(() => null);
+      const hit = await songLyrics(artist, t.title, album, t.seconds, f).catch(() => {
+        failed++;
+        return null;
+      });
       if (!hit) continue;
       found++;
       foundSeconds += t.seconds;
@@ -142,7 +147,7 @@ export async function albumLyricCounts(
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
-  if (!found) return null;
+  if (!found) return failed ? { words: 0, vocab: 0, found: 0, failed, sources } : null;
   const total = tracks.reduce((a, t) => a + t.seconds, 0);
-  return { words: Math.round((all.length * total) / Math.max(foundSeconds, 1)), vocab: new Set(all).size, found, sources };
+  return { words: Math.round((all.length * total) / Math.max(foundSeconds, 1)), vocab: new Set(all).size, found, failed, sources };
 }

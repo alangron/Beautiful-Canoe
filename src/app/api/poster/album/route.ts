@@ -4,24 +4,31 @@ import { lookupPosterAlbum, lookupPosterAlbumById } from "@/lib/poster/lookup";
 // One album means about 20 Deezer calls, a MusicBrainz search and up to three lyric calls per song.
 
 /** Part of every cache key: bump it when a lookup fix should replace albums already cached. */
-const DATA_VERSION = 5;
+const DATA_VERSION = 6;
 export const maxDuration = 60;
 
-/** Cached for a week per artist and title, so a popular album is looked up once, not once per visitor. */
-async function cachedAlbum(artist: string, title: string, genius: string, version: number) {
+/**
+ * Cached for weeks per album, so a popular album is looked up once, not once per visitor. When a source
+ * failed (rate limits, outages) the result is kept only for minutes, so the gaps fill on the next visit.
+ */
+async function cachedAlbum(artist: string, title: string, keys: string, version: number) {
   "use cache";
-  cacheLife("weeks");
-  void genius; // part of the cache key: adding a Genius or GetSongBPM key refreshes albums looked up without it
+  void keys; // part of the cache key: adding a Genius or GetSongBPM key refreshes albums looked up without it
   void version;
-  return lookupPosterAlbum(artist, title);
+  const data = await lookupPosterAlbum(artist, title);
+  if (data?.partial) cacheLife("minutes");
+  else cacheLife("weeks");
+  return data;
 }
 
-async function cachedAlbumById(id: number, genius: string, version: number) {
+async function cachedAlbumById(id: number, keys: string, version: number) {
   "use cache";
-  cacheLife("weeks");
-  void genius;
+  void keys;
   void version;
-  return lookupPosterAlbumById(id);
+  const data = await lookupPosterAlbumById(id);
+  if (data?.partial) cacheLife("minutes");
+  else cacheLife("weeks");
+  return data;
 }
 
 /**
