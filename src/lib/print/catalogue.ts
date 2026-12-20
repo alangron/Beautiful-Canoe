@@ -16,10 +16,11 @@ export type Region = keyof typeof REGIONS;
 
 /**
  * Prices in pence (GBP), tax included. The print price includes UK delivery; other regions add a delivery charge.
- * Placeholders until the Prodigi quotes are in: see /api/poster/print-check.
+ * Set from Prodigi's Standard-shipping quotes (Dec 2026, see /api/poster/print-check), so every region keeps
+ * roughly the UK margin: about £13 on A4 and £15 to £19 on A3 before Stripe's fees.
  */
 export const PRICE: Record<PrintSize, number> = { a4: 2500, a3: 3500 };
-export const DELIVERY: Record<Region, number> = { uk: 0, eu: 600, us: 800, ca: 1000, au: 1200, nz: 1200 };
+export const DELIVERY: Record<Region, number> = { uk: 0, eu: 0, us: 500, ca: 900, au: 400, nz: 500 };
 
 /** Prodigi product for each size: Hahnemühle German Etching, a 310gsm archival art paper. */
 export const SKU: Record<PrintSize, string> = { a4: "GLOBAL-HGE-A4", a3: "GLOBAL-HGE-A3" };
