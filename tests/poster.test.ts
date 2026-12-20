@@ -127,6 +127,18 @@ describe("lyrics", () => {
   });
 });
 
+describe("lyric failures", () => {
+  it("counts a source that keeps failing as failed, not as a song without lyrics", async () => {
+    vi.stubEnv("GENIUS_API_KEY", "");
+    vi.useFakeTimers();
+    const f = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    const p = albumLyricCounts("A", [{ title: "x", seconds: 60 }], f, "Album");
+    await vi.runAllTimersAsync();
+    expect(await p).toMatchObject({ found: 0, failed: 1 });
+    vi.useRealTimers();
+  });
+});
+
 describe("Deezer lookup", () => {
   it("prefers the plain edition by the right artist", () => {
     const hits = [

@@ -169,6 +169,7 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
   // Tempo comes only from these calls; if Deezer refused all of them, fail (and so don't cache) rather than draw no tempo.
   if (details.every((d) => d == null)) throw new Error("Deezer track details unavailable");
   let rawBpms = details.map((d) => Number(d?.bpm) || 0);
+  let bpmFailed = details.filter((d) => d == null).length;
   // Deezer has no tempo for some albums; fill those tracks from GetSongBPM when its key is set.
   if (getSongBpmConfigured() && rawBpms.some((b) => !b)) {
     const name: string = album.artist?.name ?? "";
@@ -176,7 +177,13 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
     rawBpms = await mapLimit(
       raw.map((t, i) => ({ t, i })),
       3,
-      ({ t, i }) => (known[i] ? Promise.resolve(known[i]) : getSongBpm(name, t.title_short || t.title || "", f).catch(() => 0)),
+      ({ t, i }) =>
+        known[i]
+          ? Promise.resolve(known[i])
+          : getSongBpm(name, t.title_short || t.title || "", f).catch(() => {
+              bpmFailed++;
+              return 0;
+            }),
     );
   }
   const bpms = fixTempos(rawBpms);
@@ -192,7 +199,7 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
   const [year, cover, lyrics] = await Promise.all([
     firstReleaseYear(name, album.title ?? "", f),
     coverDataUri(album.cover_big ?? album.cover_medium, f),
-    albumLyricCounts(name, tracks, f, album.title ?? "").catch(() => null),
+    albumLyricCounts(name, tracks, f, album.title ?? "").catch(() => ({ words: 0, vocab: 0, found: 0, failed: tracks.length })),
   ]);
   const deezerYear = Number(String(album.release_date ?? "").slice(0, 4)) || null;
 
@@ -202,9 +209,10 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
     year: year ?? deezerYear,
     cover,
     tracks,
-    words: lyrics?.words ?? null,
-    vocab: lyrics?.vocab ?? null,
+    words: lyrics?.found ? lyrics.words : null,
+    vocab: lyrics?.found ? lyrics.vocab : null,
     lyricsFound: lyrics?.found ?? 0,
+    partial: bpmFailed > 0 || (lyrics?.failed ?? 0) > 0,
     deezerUrl: typeof album.link === "string" && album.link.startsWith("https://") ? album.link : null,
   };
 }

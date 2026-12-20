@@ -15,6 +15,8 @@ export type PosterAlbum = {
   vocab: number | null;
   /** Tracks whose lyrics were found, out of `tracks.length`. */
   lyricsFound: number;
+  /** True when a source failed (rather than having no data), so the album is only cached briefly and tried again. */
+  partial?: boolean;
   deezerUrl: string | null;
 };
 
