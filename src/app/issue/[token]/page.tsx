@@ -212,7 +212,9 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
   if (!issue) notFound();
 
   const { checked, total } = issue.progress;
+  // building: a new reader's first issue. filling: an existing reader's newly added artists still being looked up.
   const building = issue.progress.building;
+  const filling = !building && checked < total;
   const sections = issue.sections;
   const sectionId = (key: string) => `s-${key.replace(/[^a-z0-9]+/gi, "-")}`;
   const kofi = process.env.KOFI_URL;
@@ -245,7 +247,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <a href="#gigs">Gigs</a>
       </nav>
 
-      {(isNew === "1" || building) && (
+      {(isNew === "1" || building || filling) && (
         <div className="band notice">
           <div className="wrap">
             {isNew === "1" && (
@@ -256,12 +258,19 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                   : "Bookmark this page: it's your private issue link."}
               </p>
             )}
-            {building && (
+            {(building || filling) && (
               <div className="building">
-                <p>
-                  <b>Your first issue is being built.</b> We&apos;ve looked up {checked} of {total} of your artists so
-                  far. News, gigs and gaps appear as we go, and it should be complete by tomorrow morning.
-                </p>
+                {building ? (
+                  <p>
+                    <b>Your first issue is being built.</b> We&apos;ve looked up {checked} of {total} of your artists so
+                    far. News, gigs and albums appear as we go, and it should be complete by tomorrow morning.
+                  </p>
+                ) : (
+                  <p>
+                    <b>We&apos;re adding more of your artists.</b> We&apos;ve looked up {checked} of {total} so far. Their
+                    news, gigs and albums appear as we go, and it should be complete by tomorrow morning.
+                  </p>
+                )}
                 <progress value={checked} max={total} aria-label="Artists looked up" />
                 {isNew === "1" && <AutoRefresh />}
               </div>
