@@ -171,7 +171,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
   if (issue.picks.length) {
     const home = issue.cities[0]?.name ?? "Home";
     body.push(
-      intro(`${home} picks: acts with an acclaimed album, playing soon`),
+      intro(`${home} picks: acclaimed artists, playing soon`),
       ...issue.picks.map((p) =>
         item(
           `${cover(p.album.cover)}${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl, "Acclaimed by")}${deezer(p.album.deezerUrl, p.album.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
@@ -182,7 +182,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
   }
   if (issue.likePicks.length) {
     body.push(
-      intro(`If you like…: acts playing ${issue.cities[0]?.name ?? "your city"} that are similar to artists you play a lot`),
+      intro(`If you like…: acts playing in ${issue.cities[0]?.name ?? "your city"} in the next six months that are similar to artists you love`),
       ...issue.likePicks.map((p) =>
         item(
           `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">If you like ${esc(p.because)}</div>${deezer(p.deezerUrl, p.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,

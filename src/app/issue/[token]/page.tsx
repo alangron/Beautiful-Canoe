@@ -437,10 +437,9 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
           <p className="key">{issue.cities.map((c) => c.name).join(", ")} only.</p>
           {issue.picks.length > 0 && (
             <>
-              <h3 className="sub">{issue.cities[0]?.name} picks: acclaimed albums, playing soon</h3>
+              <h3 className="sub">{issue.cities[0]?.name} picks: acclaimed artists, playing soon</h3>
               <p className="src intro">
-                Acts playing {issue.cities[0]?.name} in the next six months with a critically acclaimed album, whether or not
-                you&apos;ve heard them.
+                Artists playing {issue.cities[0]?.name} in the next six months who have a critically acclaimed album.
               </p>
               <ul className="list">
                 {issue.picks.map((p) => (
@@ -484,8 +483,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
             <>
               <h3 className="sub">If you like…</h3>
               <p className="src intro">
-                Acts playing {issue.cities[0]?.name} in the next six months that Last.fm listeners call similar to artists you
-                play a lot.
+                Acts playing in {issue.cities[0]?.name} in the next six months that are similar to artists you love.
               </p>
               <ul className="list">
                 {issue.likePicks.map((p) => (
