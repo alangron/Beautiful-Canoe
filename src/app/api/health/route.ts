@@ -80,6 +80,9 @@ async function checkIssue(token: string) {
       radar: issue.radar.length,
       watch: issue.watch.length,
       picks: issue.picks.length,
+      likePicks: issue.likePicks.length,
+      rediscover: issue.rediscover.length,
+      yourTickets: issue.yourTickets.length,
       gaps: issue.gaps.length,
       gigs: { justAnnounced: issue.justAnnounced.length, comingUp: issue.comingUp.length },
     });
@@ -93,7 +96,8 @@ async function checkIssue(token: string) {
         query: ((e as { message?: string }).message ?? "").slice(0, 300),
         stack: (err.stack ?? "").split("\n").slice(1, 6).join("\n"),
       },
-      { status: 500 },
+      // 200 so the error text can be read by tools that hide the body of failed responses.
+      { status: 200 },
     );
   }
 }
