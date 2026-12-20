@@ -10,12 +10,12 @@ async function cachedTop(user: string, period: Period) {
   cacheLife("hours");
   const seen = new Set<string>();
   const out: { artist: string; title: string; plays: number }[] = [];
-  for (const a of await userTopAlbums(user, fetch, period, 30)) {
+  for (const a of await userTopAlbums(user, fetch, period, 50)) {
     const k = albumKey(a.artist, a.title);
     if (!a.title || seen.has(k)) continue;
     seen.add(k);
     out.push(a);
-    if (out.length >= 6) break;
+    if (out.length >= 15) break; // spares, for albums the lookup cannot find
   }
   return out;
 }

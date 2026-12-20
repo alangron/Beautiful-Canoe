@@ -270,7 +270,8 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
     D.forEach((_, i) => {
       const yy = my + i * rh;
       o += text(mx, yy + rh * 0.68, St[i].vocab == null ? "?" : fmt(vv[i]), { display: true, size: Math.min(24, rh * 0.62), fill: C[i] });
-      o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
+      if (St[i].vocab === 0) o += text(nx + 10, yy + rh * 0.62, "Instrumental", { size: 14, fill: "var(--pm)" });
+      else o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
     });
     o += `<line x1="${nx}" y1="${f1(my)}" x2="${nx}" y2="${f1(my + n * rh)}" stroke="var(--pi)" stroke-width="1.5"/>`;
     my += n * rh + 20;
@@ -397,7 +398,11 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
   /* fit the page: shrink everything evenly if the content runs taller than A-series */
   const natural = lineY + 62,
     sc = Math.min(1, H / natural);
-  return bg + `<g transform="translate(${f1((W - W * sc) / 2)} ${f1((H - natural * sc) / 2)}) scale(${sc.toFixed(4)})">${o}</g>`;
+  return (
+    bg +
+    `<g transform="translate(${f1((W - W * sc) / 2)} ${f1((H - natural * sc) / 2)}) scale(${sc.toFixed(4)})">${o}</g>` +
+    credit()
+  );
 }
 
 /**
@@ -436,6 +441,11 @@ export function niceScale(min: number, max: number): { lo: number; hi: number; s
     lo = 0;
   }
   return { lo, hi, step };
+}
+
+/** Small corner credit on every poster, so a print on a wall points back to the site. */
+function credit(): string {
+  return `<text x="${W - 22}" y="${H - 18}" font-family="Archivo" font-size="12" fill="var(--pm)" text-anchor="end" letter-spacing=".3">powered by <tspan font-weight="800">beautifulcanoe.app</tspan></text>`;
 }
 
 /** A standalone SVG file. Pass @font-face CSS with embedded fonts so it renders the same anywhere. */
