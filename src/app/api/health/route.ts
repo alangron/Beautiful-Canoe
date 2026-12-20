@@ -66,12 +66,41 @@ export async function GET(request: Request) {
 /** With ?token=, builds that reader's issue and reports its size, or the error that stopped it. */
 async function checkIssue(token: string) {
   const started = Date.now();
+  // Diagnostics, each step on its own so one failure doesn't hide the rest. Nothing personal is returned.
+  const probe: Record<string, unknown> = {};
+  const step = async (name: string, run: () => Promise<unknown>) => {
+    const t = Date.now();
+    try {
+      probe[name] = { ok: await run(), ms: Date.now() - t };
+    } catch (e) {
+      const err = ((e as { cause?: unknown }).cause ?? e) as { code?: string; message?: string };
+      probe[name] = { error: `${err.code ?? ""} ${err.message ?? ""}`.trim().slice(0, 200), ms: Date.now() - t };
+    }
+  };
+  const db = getDb();
+  try {
+    const u = new URL(process.env.DATABASE_URL ?? "");
+    probe.url = { port: u.port, params: [...u.searchParams.keys()] };
+  } catch {
+    probe.url = "unparseable";
+  }
+  await step("settings", async () => {
+    const r = (await db.execute(
+      sql`select current_user as role, current_setting('statement_timeout') as statement_timeout, current_setting('lock_timeout') as lock_timeout`,
+    )) as unknown as Record<string, unknown>[];
+    return r[0];
+  });
+  await step("readerLookup", async () => {
+    const r = (await db.execute(sql`select count(*)::int as n from readers where token = ${token}`)) as unknown as { n: number }[];
+    return r[0]?.n;
+  });
   try {
     const issue = await loadIssue(getDb(), token);
     if (!issue) return Response.json({ issue: "not found" }, { status: 404 });
     return Response.json({
       issue: "ok",
       ms: Date.now() - started,
+      probe,
       number: issue.number,
       covered: issue.covered.length,
       nothingNew: issue.nothingNew.length,
@@ -92,6 +121,7 @@ async function checkIssue(token: string) {
       {
         issue: "error",
         ms: Date.now() - started,
+        probe,
         reason: (err.code ?? err.name ?? "error") + ": " + (err.message ?? "").replace(/postgres(ql)?:\/\/\S+/g, "[url]").slice(0, 300),
         query: ((e as { message?: string }).message ?? "").slice(0, 300),
         stack: (err.stack ?? "").split("\n").slice(1, 6).join("\n"),
