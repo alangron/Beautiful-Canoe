@@ -1,7 +1,8 @@
 import { geniusConfigured, geniusSongUrl, parseLyrics } from "@/lib/genius";
 import { lrclibLyrics } from "@/lib/lrclib";
+import { lookupPosterAlbum } from "@/lib/poster/lookup";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type Step = { ok: boolean; detail: string };
 
@@ -14,13 +15,15 @@ async function step(fn: () => Promise<string>): Promise<Step> {
 }
 
 /**
- * GET /api/poster/check?artist=…&track=… → whether each data source answers from this server, for one song.
+ * GET /api/poster/check?artist=…&track=…&album=… → whether each data source answers from this server, for one song,
+ * and how a full (uncached) lookup of one album turns out.
  * Reports statuses and counts only, never keys or lyrics. Not cached.
  */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const artist = (params.get("artist") ?? "NOFX").slice(0, 120);
   const track = (params.get("track") ?? "Linoleum").slice(0, 160);
+  const albumTitle = (params.get("album") ?? "Punk in Drublic").slice(0, 160);
 
   let trackId = 0;
   const deezerSearch = await step(async () => {
@@ -58,8 +61,16 @@ export async function GET(request: Request) {
     return `${l.length} lyric characters`;
   });
 
+  const album = await step(async () => {
+    const t0 = Date.now();
+    const a = await lookupPosterAlbum(artist, albumTitle);
+    if (!a) throw new Error(`Deezer has no "${albumTitle}" by ${artist}`);
+    const withBpm = a.tracks.filter((t) => t.bpm > 0).length;
+    return `${a.title}: ${a.tracks.length} tracks, ${withBpm} with bpm (${a.tracks.map((t) => t.bpm).join(" ")}), lyrics for ${a.lyricsFound}, year ${a.year}, ${Date.now() - t0} ms`;
+  });
+
   return Response.json(
-    { artist, track, deezerSearch, deezerTrack, geniusSearch, geniusPage, lrclib },
+    { artist, track, deezerSearch, deezerTrack, geniusSearch, geniusPage, lrclib, album },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

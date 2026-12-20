@@ -26,6 +26,8 @@ export async function lrclibLyrics(artist: string, title: string, album: string,
   const search = await f(`${LRCLIB}/search?${new URLSearchParams({ artist_name: artist, track_name: title })}`, { headers });
   if (!search.ok) throw new Error(`LRCLIB ${search.status}`);
   const list: Entry[] = (await search.json().catch(() => [])) ?? [];
-  const close = list.filter((e) => text(e) && (seconds <= 0 || Math.abs((e.duration ?? 0) - seconds) <= 8));
-  return text(close[0]);
+  // Same artist and title; the closest length wins (single edits and live takes have the same words, mostly).
+  const withText = list.filter((e) => text(e));
+  if (seconds > 0) withText.sort((x, y) => Math.abs((x.duration ?? 0) - seconds) - Math.abs((y.duration ?? 0) - seconds));
+  return text(withText[0]);
 }

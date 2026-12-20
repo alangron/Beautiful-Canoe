@@ -212,14 +212,16 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
       let t = 0;
       const ks = d.tracks.map((tr) => {
         const c = (t + tr.seconds / 2) / run,
-          sg = Math.max((tr.seconds / run) * 0.55, 0.03);
+          sg = Math.max((tr.seconds / run) * 0.45, 0.025);
         t += tr.seconds;
         return [c, sg, Math.max(0, tr.popularity)];
       });
       const ys: number[] = [];
       for (let j = 0; j <= steps; j++) {
         const xv = j / steps;
-        ys.push(ks.reduce((a, [c, sg, p]) => a + p * Math.exp(-((xv - c) ** 2) / (2 * sg * sg)), 0));
+        // Each track is its own bump and the ridge follows the tallest one, so the highest point is always
+        // the most popular track (adding bumps up let runs of neighbouring songs out-peak it).
+        ys.push(ks.reduce((a, [c, sg, p]) => Math.max(a, p * Math.exp(-((xv - c) ** 2) / (2 * sg * sg))), 0));
       }
       const top = Math.max(...ys) || 1,
         hi = d.tracks.reduce((b, tr, k) => (tr.popularity > d.tracks[b].popularity ? k : b), 0);
@@ -256,43 +258,22 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
     my += 58;
   }
 
-  /* vocabulary: nested circles, area by unique words */
+  /* vocabulary: horizontal bars from zero, longer for more unique words, stacked down the column with the count first */
   if (St.some((s) => s.vocab != null)) {
     sub("Vocabulary");
+    my += 6;
     const vv = St.map((s) => s.vocab ?? 0),
       vmax = Math.max(...vv, 1),
-      Rv = Math.min(mw / 2, 130),
-      vcx = mx + mw / 2,
-      vb = my + Rv * 2 + 4,
-      order = D.map((_, i) => i).sort((a, b) => vv[b] - vv[a]),
-      rOf = (i: number) => Math.max(3, Math.sqrt(vv[i] / vmax) * Rv);
-    order.forEach((i) => {
-      const r = rOf(i);
-      o += `<circle cx="${f1(vcx)}" cy="${f1(vb - r)}" r="${f1(r)}" fill="${C[i]}" stroke="${P.bg}" stroke-width="2"/>`;
+      rh = Math.min(38, 220 / n),
+      nx = mx + 64,
+      nw = R - nx;
+    D.forEach((_, i) => {
+      const yy = my + i * rh;
+      o += text(mx, yy + rh * 0.68, St[i].vocab == null ? "?" : fmt(vv[i]), { display: true, size: Math.min(24, rh * 0.62), fill: C[i] });
+      o += `<rect x="${nx}" y="${f1(yy + rh * 0.2)}" width="${f1(Math.max((vv[i] / vmax) * nw, 2))}" height="${f1(rh * 0.6)}" fill="${C[i]}"/>`;
     });
-    let lastY = -1e9,
-      lastSide = -1e9;
-    order.forEach((i, q) => {
-      const r = rOf(i),
-        topY = vb - 2 * r,
-        label = St[i].vocab != null ? fmt(vv[i]) : "?";
-      const inside = (yy: number) =>
-        `<text x="${f1(vcx)}" y="${f1(yy)}" font-family="Archivo" font-size="13" font-weight="800" text-anchor="middle" fill="${inkOn(C[i])}">${label}</text>`;
-      if (q === order.length - 1 && q > 0 && 2 * r > 30) o += inside(vb - r + 5);
-      else if (topY - lastY >= 22 && 2 * r > 24) {
-        lastY = topY;
-        o += inside(topY + 18);
-      } else {
-        const ly = Math.max(topY + 4, lastSide + 16),
-          lx = vcx + Rv + 8;
-        lastSide = ly;
-        o +=
-          `<line x1="${f1(vcx)}" y1="${f1(topY + 1)}" x2="${f1(lx - 3)}" y2="${f1(ly - 4)}" stroke="var(--pi)" stroke-width="1"/>` +
-          `<circle cx="${f1(vcx)}" cy="${f1(topY + 1)}" r="2" fill="var(--pi)"/>` +
-          text(lx, ly, label, { size: 13, weight: 800, fill: C[i] });
-      }
-    });
-    my = vb + 20;
+    o += `<line x1="${nx}" y1="${f1(my)}" x2="${nx}" y2="${f1(my + n * rh)}" stroke="var(--pi)" stroke-width="1.5"/>`;
+    my += n * rh + 20;
   }
 
   /* tempo: each wave changes speed track by track; faint ticks mark where tracks change */
@@ -429,6 +410,26 @@ export function timelineScale(lo: number, hi: number): { y0: number; y1: number;
   const y0 = Math.floor(lo / step) * step - (lo % step === 0 ? step : 0);
   const y1 = Math.ceil(hi / step) * step + (hi % step === 0 ? step : 0);
   return { y0, y1, step };
+}
+
+/**
+ * A readable vertical scale for counts: four to six ticks at 1, 2 or 5 times a power of ten,
+ * padded a tick past the data, and at least a fifth of the top value tall so near-equal albums
+ * aren't stretched to look far apart.
+ */
+export function niceScale(min: number, max: number): { lo: number; hi: number; step: number } {
+  const span = Math.max(max - min, max * 0.2, 10);
+  const raw = span / 4,
+    pow = 10 ** Math.floor(Math.log10(raw)),
+    step = [1, 2, 5, 10].map((m) => m * pow).find((x) => x >= raw) ?? 10 * pow;
+  const mid = (min + max) / 2;
+  let lo = Math.floor((Math.min(min, mid - span / 2) - step / 2) / step) * step,
+    hi = Math.ceil((Math.max(max, mid + span / 2) + step / 2) / step) * step;
+  if (lo < 0) {
+    hi -= lo;
+    lo = 0;
+  }
+  return { lo, hi, step };
 }
 
 /** A standalone SVG file. Pass @font-face CSS with embedded fonts so it renders the same anywhere. */

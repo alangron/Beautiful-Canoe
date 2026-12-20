@@ -79,11 +79,16 @@ export function lyricWords(lyrics: string): string[] {
   return (lyrics.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu) ?? []).map((w) => w.replace(/’/g, "'"));
 }
 
+/** Genius answers cloud servers with a 403 bot check; after one, skip its pages for an hour. */
+let blockedUntil = 0;
+
 /** The lyrics of one song from Genius, or null if Genius has no page for it or the page has no lyrics. */
 export async function geniusLyrics(artist: string, title: string, f: Fetch = fetch): Promise<string | null> {
+  if (Date.now() < blockedUntil) return null;
   const url = await geniusSongUrl(artist, title, f);
   if (!url?.startsWith("https://genius.com/")) return null;
   const res = await f(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; BeautifulCanoe/0.2)" } });
+  if (res.status === 403) blockedUntil = Date.now() + 60 * 60 * 1000;
   if (!res.ok) return null;
   const lyrics = parseLyrics(await res.text());
   return lyrics || null;
