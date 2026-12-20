@@ -1,23 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { albumColours, dominantColour, WADA_COLORS, WADA_COMBOS } from "@/lib/poster/palette";
 import { POSTER_H, POSTER_W, posterSvgDocument, renderPoster, type RenderOptions } from "@/lib/poster/render";
 import type { PosterAlbum, PosterStyle } from "@/lib/poster/types";
 import s from "./poster.module.css";
 
-type Row = { id: number; artist: string; album: string; data: PosterAlbum | null; status: "idle" | "busy" | "ok" | "err"; msg: string; cc: string | null };
+type Label = { title: string; artist: string; thumb: string | null };
+type Slot = { key: number; label: Label; data: PosterAlbum | null; status: "busy" | "ok" | "err"; msg: string; cc: string | null };
+type Hit = { id: number; title: string; artist: string; cover: string | null; tracks: number; type: string };
 type TitleKind = "none" | "stats" | "custom";
+/** Which album the search box fills: a new one, or the one being changed. */
+type Picking = null | "add" | number;
 
 const MAX = 6;
-const START = [
-  ["Kendrick Lamar", "good kid, m.A.A.d city"],
-  ["NOFX", "Punk in Drublic"],
-  ["Hot Chip", "In Our Heads"],
-  ["Neil Young", "Harvest"],
-];
 let uid = 0;
-const row = (artist = "", album = ""): Row => ({ id: ++uid, artist, album, data: null, status: "idle", msg: "", cc: null });
 
 /** Matching covers to Wada's 348 combinations takes a moment, so each answer is kept. */
 const paletteMemo = new Map<string, ReturnType<typeof albumColours>>();
@@ -91,55 +88,75 @@ function toPng(svg: string, px: number): Promise<Blob> {
 }
 
 export function PosterMaker() {
-  const [rows, setRows] = useState<Row[]>(() => START.map(([a, b]) => row(a, b)));
-  const [style, setStyle] = useState<PosterStyle>("paper");
+  const [slots, setSlots] = useState<Slot[]>([]);
+  const [picking, setPicking] = useState<Picking>(null);
+  const [lfmUser, setLfmUser] = useState("");
+  const [lfmBusy, setLfmBusy] = useState(false);
+  const [lfmMsg, setLfmMsg] = useState("");
+  const [style, setStyle] = useState<PosterStyle>("ivory");
   const [wada, setWada] = useState(0);
   const [titleKind, setTitleKind] = useState<TitleKind>("none");
   const [titleText, setTitleText] = useState("");
-  const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState("");
   const [note, setNote] = useState("");
 
-  const patch = (id: number, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const patch = (key: number, p: Partial<Slot>) => setSlots((ss) => ss.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
-  async function lookup(r: Row) {
-    patch(r.id, { status: "busy", msg: "Looking it up…" });
+  /** Fetches the full poster data for one album and fills its slot. */
+  async function load(key: number, query: string) {
+    patch(key, { status: "busy", msg: "" });
     try {
-      const res = await fetch(`/api/poster/album?artist=${encodeURIComponent(r.artist)}&album=${encodeURIComponent(r.album)}`);
+      const res = await fetch(`/api/poster/album?${query}`);
       const body = await res.json();
-      if (!res.ok) return patch(r.id, { status: "err", msg: body.error ?? "Couldn't look that up.", data: null });
+      if (!res.ok) return patch(key, { status: "err", msg: body.error ?? "Couldn't load that album.", data: null });
       const data = body as PosterAlbum;
       const cc = data.cover ? await coverColour(data.cover) : null;
-      patch(r.id, { status: "ok", msg: "", data, cc });
+      patch(key, { status: "ok", msg: "", data, cc, label: { title: data.title, artist: data.artist, thumb: data.cover } });
     } catch {
-      patch(r.id, { status: "err", msg: "Couldn't reach the server. Try again.", data: null });
+      patch(key, { status: "err", msg: "Couldn't reach the server. Try again.", data: null });
     }
   }
 
-  async function make() {
-    const todo = rows.filter((r) => r.artist.trim() && r.album.trim() && r.status !== "ok");
-    if (!todo.length) return;
-    setBusy(true);
-    setNote("");
-    await Promise.all(todo.map(lookup));
-    setBusy(false);
+  function choose(hit: Hit) {
+    const label = { title: hit.title, artist: hit.artist, thumb: hit.cover };
+    const query = `id=${hit.id}`;
+    if (typeof picking === "number") {
+      patch(picking, { label, data: null, cc: null });
+      void load(picking, query);
+    } else {
+      const key = ++uid;
+      setSlots((ss) => [...ss, { key, label, data: null, status: "busy" as const, msg: "", cc: null }].slice(0, MAX));
+      void load(key, query);
+    }
+    setPicking(null);
   }
 
-  // Look up the starting albums once, after the first render.
-  useEffect(() => {
-    let live = true;
-    queueMicrotask(() => {
-      if (live) void make();
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  async function fromLastfm() {
+    const user = lfmUser.trim();
+    if (!user) return;
+    setLfmBusy(true);
+    setLfmMsg("");
+    try {
+      const res = await fetch(`/api/poster/lastfm?user=${encodeURIComponent(user)}`);
+      const body = await res.json();
+      if (!res.ok) {
+        setLfmMsg(body.error ?? "Couldn't read that Last.fm account.");
+      } else {
+        const top = (body as { artist: string; title: string }[]).slice(0, 4);
+        const fresh: Slot[] = top.map((a) => ({ key: ++uid, label: { title: a.title, artist: a.artist, thumb: null }, data: null, status: "busy", msg: "", cc: null }));
+        setSlots(fresh);
+        setPicking(null);
+        fresh.forEach((x) => void load(x.key, `artist=${encodeURIComponent(x.label.artist)}&album=${encodeURIComponent(x.label.title)}`));
+      }
+    } catch {
+      setLfmMsg("Couldn't reach the server. Try again.");
+    }
+    setLfmBusy(false);
+  }
 
-  const ready = rows.filter((r) => r.data);
+  const ready = slots.filter((x) => x.data);
   const palette = coloursFor(
-    ready.map((r) => r.cc),
+    ready.map((x) => x.cc),
     style,
     wada,
   );
@@ -149,15 +166,15 @@ export function PosterMaker() {
     title: titleKind === "custom" ? { kind: "custom", text: titleText } : titleKind === "stats" ? { kind: "stats" } : null,
   };
   const inner = renderPoster(
-    ready.map((r) => r.data!),
+    ready.map((x) => x.data!),
     opts,
   );
-  const colourOf = (r: Row) => {
-    const i = ready.indexOf(r);
+  const colourOf = (x: Slot) => {
+    const i = ready.indexOf(x);
     return i >= 0 ? palette.colours[i] : undefined;
   };
   const combo = WADA_COMBOS[palette.id - 1] ?? [];
-  const noLyrics = ready.length > 0 && ready.every((r) => r.data!.words == null);
+  const noLyrics = ready.length > 0 && ready.every((x) => x.data!.words == null);
 
   async function download(kind: "svg" | "a4" | "a3") {
     setExporting(kind);
@@ -175,44 +192,68 @@ export function PosterMaker() {
     <div className={s.grid}>
       <section className={s.panel} aria-label="Poster settings">
         <h2 className={s.h}>Albums</h2>
-        {rows.map((r, i) => (
-          <div key={r.id} className={s.row}>
-            <span className={s.sw} style={{ background: colourOf(r) ?? "transparent" }}>
-              {/* A data: URI from our own API, so next/image has nothing to optimise. */}
+        {slots.map((x) => (
+          <div key={x.key} className={s.album}>
+            <span className={s.sw} style={{ background: colourOf(x) ?? "var(--muted)" }}>
+              {/* Deezer's CDN or a data: URI from our own API; next/image would only add a hop. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {r.data?.cover ? <img src={r.data.cover} alt="" /> : null}
+              {x.label.thumb ? <img src={x.label.thumb} alt="" /> : null}
             </span>
-            <input
-              aria-label={`Artist ${i + 1}`}
-              placeholder="Artist"
-              value={r.artist}
-              onChange={(e) => patch(r.id, { artist: e.target.value, status: "idle", data: null, msg: "" })}
-              onKeyDown={(e) => e.key === "Enter" && make()}
-            />
-            <input
-              aria-label={`Album ${i + 1}`}
-              placeholder="Album"
-              value={r.album}
-              onChange={(e) => patch(r.id, { album: e.target.value, status: "idle", data: null, msg: "" })}
-              onKeyDown={(e) => e.key === "Enter" && make()}
-            />
-            <button type="button" className={s.x} aria-label={`Remove album ${i + 1}`} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>
+            <span className={s.meta}>
+              <b>{x.label.title}</b>
+              <span>
+                {x.label.artist}
+                {x.status === "busy" ? " · loading…" : x.data?.year ? ` · ${x.data.year}` : ""}
+              </span>
+              {x.msg ? <span className={s.err}>{x.msg}</span> : null}
+            </span>
+            <button type="button" className={s.small} aria-pressed={picking === x.key} onClick={() => setPicking(picking === x.key ? null : x.key)}>
+              Change
+            </button>
+            <button
+              type="button"
+              className={s.x}
+              aria-label={`Remove ${x.label.title}`}
+              onClick={() => {
+                setSlots((ss) => ss.filter((y) => y.key !== x.key));
+                if (picking === x.key) setPicking(null);
+              }}
+            >
               ×
             </button>
-            {r.msg || r.data ? (
-              <p className={`${s.st} ${r.status === "err" ? s.err : ""}`}>
-                {r.msg ||
-                  `${r.data!.title}${r.data!.year ? `, ${r.data!.year}` : ""} · ${r.data!.tracks.length} tracks${r.data!.words != null ? ` · lyrics for ${r.data!.lyricsFound}` : ""}`}
-              </p>
-            ) : null}
+            {picking === x.key ? <AlbumSearch replacing onPick={choose} onClose={() => setPicking(null)} /> : null}
           </div>
         ))}
-        <button type="button" className={s.btn} disabled={rows.length >= MAX} onClick={() => setRows((rs) => [...rs, row()])}>
-          Add album
-        </button>
-        <button type="button" className={s.go} disabled={busy} onClick={make}>
-          {busy ? "Looking up albums…" : "Make poster"}
-        </button>
+        {picking === "add" ? (
+          <AlbumSearch replacing={false} onPick={choose} onClose={() => setPicking(null)} />
+        ) : slots.length < MAX ? (
+          <button type="button" className={s.add} onClick={() => setPicking("add")}>
+            + Add an album
+          </button>
+        ) : null}
+
+        <h2 className={s.h}>Or use your Last.fm</h2>
+        <form
+          className={s.lfm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void fromLastfm();
+          }}
+        >
+          <input
+            aria-label="Last.fm username"
+            placeholder="Last.fm username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={lfmUser}
+            onChange={(e) => setLfmUser(e.target.value)}
+          />
+          <button type="submit" className={s.small} disabled={lfmBusy || !lfmUser.trim()}>
+            {lfmBusy ? "Reading…" : "Fill"}
+          </button>
+        </form>
+        {lfmMsg ? <p className={`${s.note} ${s.err}`}>{lfmMsg}</p> : <p className={s.note}>Fills in your four most-played albums. You can change any of them after.</p>}
         {noLyrics ? <p className={s.note}>Vocabulary and words per minute appear once Genius lyrics are switched on.</p> : null}
 
         <h2 className={s.h}>Title</h2>
@@ -229,15 +270,15 @@ export function PosterMaker() {
 
         <h2 className={s.h}>Background</h2>
         <div className={s.seg}>
-          {(["paper", "ivory", "night"] as const).map((k) => (
+          {(["ivory", "paper", "night"] as const).map((k) => (
             <button key={k} type="button" aria-pressed={style === k} onClick={() => setStyle(k)}>
-              {k === "paper" ? "Paper" : k === "ivory" ? "Off-white" : "Night"}
+              {k === "ivory" ? "Off-white" : k === "paper" ? "White" : "Night"}
             </button>
           ))}
         </div>
 
         <h2 className={s.h}>Colours</h2>
-        <div className={s.swatches}>
+        <div className={s.swatches} hidden={!ready.length}>
           {palette.colours.map((c, i) => (
             <span key={i} style={{ background: c }} />
           ))}
@@ -275,13 +316,95 @@ export function PosterMaker() {
         </p>
       </section>
       <section className={s.stage} aria-label="Poster preview">
+        {ready.length ? null : <p className={s.empty}>Add an album and your poster starts here.</p>}
         <div
-          className={s.poster}
+          className={`${s.poster} ${ready.length ? "" : s.hidden}`}
           role="img"
           aria-label="Album comparison poster"
           dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 ${POSTER_W} ${POSTER_H}" xmlns="http://www.w3.org/2000/svg">${inner}</svg>` }}
         />
       </section>
+    </div>
+  );
+}
+
+/** Search-as-you-type over Deezer albums. Results are big tap targets with covers, for phones. */
+function AlbumSearch({ replacing, onPick, onClose }: { replacing: boolean; onPick: (h: Hit) => void; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [state, setState] = useState<"idle" | "busy" | "err">("idle");
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => input.current?.focus(), []);
+
+  useEffect(() => {
+    const term = q.trim();
+    const ctl = new AbortController();
+    const t = setTimeout(async () => {
+      if (term.length < 2) {
+        setHits([]);
+        setState("idle");
+        return;
+      }
+      setState("busy");
+      try {
+        const res = await fetch(`/api/poster/search?q=${encodeURIComponent(term)}`, { signal: ctl.signal });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error);
+        setHits(body as Hit[]);
+        setState("idle");
+      } catch {
+        if (!ctl.signal.aborted) setState("err");
+      }
+    }, 250);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [q]);
+
+  return (
+    <div className={s.search}>
+      <div className={s.searchBar}>
+        <input
+          ref={input}
+          type="search"
+          enterKeyHint="search"
+          aria-label={replacing ? "Search for the album to swap in" : "Search for an album"}
+          placeholder="Album or artist"
+          autoComplete="off"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") onClose();
+            if (e.key === "Enter" && hits[0]) onPick(hits[0]);
+          }}
+        />
+        <button type="button" className={s.small} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+      {state === "err" ? <p className={`${s.note} ${s.err}`}>Search isn&apos;t answering. Try again.</p> : null}
+      {state === "busy" && !hits.length ? <p className={s.note}>Searching…</p> : null}
+      {state === "idle" && q.trim().length >= 2 && !hits.length ? <p className={s.note}>No albums found.</p> : null}
+      <ul className={s.hits}>
+        {hits.map((h) => (
+          <li key={h.id}>
+            <button type="button" onClick={() => onPick(h)}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {h.cover ? <img src={h.cover} alt="" loading="lazy" /> : <span />}
+              <span>
+                <b>{h.title}</b>
+                <span>
+                  {h.artist}
+                  {h.type !== "album" ? ` · ${h.type}` : ""}
+                  {h.tracks ? ` · ${h.tracks} tracks` : ""}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

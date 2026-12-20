@@ -20,7 +20,7 @@ export default function PosterPage() {
       <section className="band">
         <div className="wrap">
           <h1 className="pitch">Your favourite albums, side by side.</h1>
-          <p className="src lede">Type in up to six albums and get a poster that compares them, ready to print at A4 or A3.</p>
+          <p className="src lede">Pick up to six albums, or fill them from your Last.fm, and get a poster that compares them, ready to print at A4 or A3.</p>
           <PosterMaker />
         </div>
       </section>

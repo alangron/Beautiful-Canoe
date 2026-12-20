@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { albumLyricCounts, lyricWords, parseLyrics } from "@/lib/genius";
 import { albumColours, contrast, dominantColour, THEMES, wadaPalette } from "@/lib/poster/palette";
-import { fixTempos, lookupPosterAlbum, pickAlbum } from "@/lib/poster/lookup";
+import { fixTempos, lookupPosterAlbum, lookupPosterAlbumById, pickAlbum, searchAlbums } from "@/lib/poster/lookup";
 import { POSTER_H, renderPoster } from "@/lib/poster/render";
 import type { PosterAlbum } from "@/lib/poster/types";
 
@@ -157,5 +157,27 @@ describe("Deezer lookup", () => {
       { title: "Linoleum", seconds: 130, popularity: 100, bpm: 197 },
       { title: "Leave It Alone", seconds: 124, popularity: 50, bpm: 0 },
     ]);
+  });
+
+  it("search returns one hit per album with its cover", async () => {
+    const f = (async () =>
+      Response.json({
+        data: [
+          { id: 2, title: "Harvest (Remastered)", record_type: "album", nb_tracks: 10, artist: { name: "Neil Young" }, cover_medium: "https://cdn-images.dzcdn.net/2.jpg" },
+          { id: 4, title: "Harvest", record_type: "single", nb_tracks: 1, artist: { name: "Someone" }, cover_medium: "https://cdn-images.dzcdn.net/4.jpg" },
+          { id: 1, title: "Harvest", record_type: "album", nb_tracks: 10, artist: { name: "Neil Young" }, cover_medium: "https://cdn-images.dzcdn.net/1.jpg" },
+          { id: 2, title: "Harvest (Remastered)", record_type: "album", nb_tracks: 10, artist: { name: "Neil Young" }, cover_medium: "https://cdn-images.dzcdn.net/2.jpg" },
+          { id: 3, title: "Harvest Moon", record_type: "album", nb_tracks: 10, artist: { name: "Neil Young" }, cover_medium: "javascript:alert(1)" },
+        ],
+      })) as unknown as typeof fetch;
+    expect(await searchAlbums("harvest", f)).toEqual([
+      { id: 1, title: "Harvest", artist: "Neil Young", cover: "https://cdn-images.dzcdn.net/1.jpg", tracks: 10, type: "album" },
+      { id: 3, title: "Harvest Moon", artist: "Neil Young", cover: null, tracks: 10, type: "album" },
+    ]);
+  });
+
+  it("looking up a missing album id gives null", async () => {
+    const f = (async () => Response.json({ error: { type: "DataException", message: "no data", code: 800 } })) as unknown as typeof fetch;
+    expect(await lookupPosterAlbumById(99, f)).toBeNull();
   });
 });

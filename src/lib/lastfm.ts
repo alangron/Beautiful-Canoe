@@ -111,9 +111,14 @@ export function albumKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(t)}`;
 }
 
-/** A reader's album play counts, all time or the last 12 months (up to 1,000 albums). */
-export async function userTopAlbums(user: string, f: Fetch = fetch, period: "overall" | "12month" = "overall"): Promise<AlbumPlays[]> {
-  const body = await call({ method: "user.gettopalbums", user, period, limit: "1000" }, f);
+/** A reader's album play counts, all time, the last 12 months or the last 3 (up to 1,000 albums). */
+export async function userTopAlbums(
+  user: string,
+  f: Fetch = fetch,
+  period: "overall" | "12month" | "3month" = "overall",
+  limit = 1000,
+): Promise<AlbumPlays[]> {
+  const body = await call({ method: "user.gettopalbums", user, period, limit: String(limit) }, f);
   const list: { name: string; playcount: string; artist: { name: string } }[] = body.topalbums?.album ?? [];
   return list.map((a) => ({ artist: a.artist.name, title: a.name, plays: Number(a.playcount) }));
 }
