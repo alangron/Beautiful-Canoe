@@ -212,7 +212,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
   if (!issue) notFound();
 
   const { checked, total } = issue.progress;
-  const building = checked < total;
+  const building = issue.progress.building;
   const sections = issue.sections;
   const sectionId = (key: string) => `s-${key.replace(/[^a-z0-9]+/gi, "-")}`;
   const kofi = process.env.KOFI_URL;

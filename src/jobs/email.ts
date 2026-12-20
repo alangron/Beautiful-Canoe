@@ -37,7 +37,7 @@ export async function sendWeeklyEmails(
   const ready: { id: string; msg: OutgoingEmail }[] = [];
   for (const r of due) {
     const issue = await loadIssue(db, r.token, now);
-    if (!issue || issue.progress.checked < issue.progress.total) {
+    if (!issue || issue.progress.building) {
       report.skipped++;
       continue;
     }

@@ -224,6 +224,8 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       report.tagged++;
     } catch (e) {
       report.errors.push(`tags ${a.name}: ${(e as Error).message}`);
+      // Mark it looked up anyway (no tags), so an act Last.fm doesn't know can't hold an issue in "being built"; retried in 60 days.
+      await db.update(artists).set({ tagsAt: now }).where(eq(artists.key, a.key));
     }
   }
 
