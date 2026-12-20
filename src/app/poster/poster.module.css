@@ -55,3 +55,4 @@
 .loadingText { display: block; font-size: 13px; color: var(--muted); margin-top: 6px; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 @media (prefers-reduced-motion: reduce) { .bar::after { animation: none; width: 100%; opacity: .5; } }
+.select { font: inherit; padding: 6px 8px; border: 2px solid currentColor; background: transparent; margin-left: 4px; }

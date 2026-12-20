@@ -46,3 +46,37 @@ export function quoteBody(sku: string, country: string, currency: string, shippi
     items: [{ sku, copies: 1, attributes: {}, assets: [{ printArea: "default" }] }],
   };
 }
+
+export type PrintRecipient = {
+  name: string;
+  email: string | null;
+  address: { line1: string; line2: string | null; postalOrZipCode: string; countryCode: string; townOrCity: string; stateOrCounty: string | null };
+};
+
+/**
+ * Places a print order. `reference` (the Checkout Session id) doubles as the idempotency key,
+ * so a repeated call for the same payment can't print twice. Returns Prodigi's order id.
+ */
+export async function createPrintOrder(
+  o: { reference: string; sku: string; fileUrl: string; recipient: PrintRecipient },
+  f: Fetch = fetch,
+): Promise<string> {
+  const v5 = /^(sandbox|live)_/.test(key());
+  const base = prodigiBases()[0];
+  const item = { sku: o.sku, sizing: "fillPrintArea", assets: [{ printArea: "default", url: o.fileUrl }] };
+  const body = v5
+    ? { submit: true, shippingMethod: "standard", merchantReference: o.reference, idempotencyKey: o.reference, recipient: o.recipient, items: [{ ...item, quantity: 1 }] }
+    : { shippingMethod: "Standard", merchantReference: o.reference, idempotencyKey: o.reference, recipient: o.recipient, items: [{ ...item, copies: 1 }] };
+  const res = await f(`${base}/${v5 ? "orders" : "Orders"}`, {
+    method: "POST",
+    headers: { "X-API-Key": key(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Prodigi order failed: HTTP ${res.status} ${text.slice(0, 400)}`);
+  const j = JSON.parse(text);
+  const id = j.order?.id ?? j.id;
+  if (!id) throw new Error(`Prodigi order: no id in ${text.slice(0, 200)}`);
+  return String(id);
+}
