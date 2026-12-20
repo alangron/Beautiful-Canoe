@@ -9,6 +9,8 @@ export type IssueReader = {
   city3: string | null;
   hideKids: boolean;
   createdAt: Date;
+  /** Null until their first issue email; optional so test fixtures can leave it out. */
+  lastEmailedAt?: Date | null;
 };
 export type IssueArtist = {
   key: string;
@@ -220,7 +222,8 @@ export type Issue = {
   /** Upcoming gigs the reader said they're going to, soonest first. */
   yourTickets: GigRow[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
-  progress: { checked: number; total: number };
+  /** building: a new reader's first issue is still being put together (never emailed, not every artist looked up yet). */
+  progress: { checked: number; total: number; building: boolean };
 };
 
 const DAY = 86_400_000;
@@ -600,13 +603,15 @@ export function buildIssue(input: {
     nothingNew: ranked.filter((k) => !covered.has(k)).map(nameOf),
     justAnnounced,
     comingUp,
-    progress: {
-      checked: input.readerArtists.filter((ra) => {
+    progress: (() => {
+      const checked = input.readerArtists.filter((ra) => {
         const a = byKey.get(ra.artistKey);
         return !!a && a.tagsAt !== null && a.gigsAt !== null;
-      }).length,
-      total: input.readerArtists.length,
-    },
+      }).length;
+      const total = input.readerArtists.length;
+      // Once a reader has had an issue, newly added artists fill in quietly: no "being built" banner, emails carry on.
+      return { checked, total, building: checked < total && !reader.lastEmailedAt };
+    })(),
     gaps: findGaps({
       covers: input.covers,
       number,
