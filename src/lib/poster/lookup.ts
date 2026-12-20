@@ -1,4 +1,5 @@
 import { albumLyricCounts } from "../genius";
+import { getSongBpm, getSongBpmConfigured } from "../getsongbpm";
 import { artistKey } from "../text";
 import type { PosterAlbum, PosterTrack } from "./types";
 
@@ -167,7 +168,18 @@ export async function lookupPosterAlbumById(id: number, f: Fetch = fetch): Promi
   const details = await mapLimit(raw, 3, (t) => json(f, `${DEEZER}/track/${t.id}`).catch(() => null));
   // Tempo comes only from these calls; if Deezer refused all of them, fail (and so don't cache) rather than draw no tempo.
   if (details.every((d) => d == null)) throw new Error("Deezer track details unavailable");
-  const bpms = fixTempos(details.map((d) => Number(d?.bpm) || 0));
+  let rawBpms = details.map((d) => Number(d?.bpm) || 0);
+  // Deezer has no tempo for some albums; fill those tracks from GetSongBPM when its key is set.
+  if (getSongBpmConfigured() && rawBpms.some((b) => !b)) {
+    const name: string = album.artist?.name ?? "";
+    const known = rawBpms;
+    rawBpms = await mapLimit(
+      raw.map((t, i) => ({ t, i })),
+      3,
+      ({ t, i }) => (known[i] ? Promise.resolve(known[i]) : getSongBpm(name, t.title_short || t.title || "", f).catch(() => 0)),
+    );
+  }
+  const bpms = fixTempos(rawBpms);
   const topRank = Math.max(...raw.map((t) => t.rank ?? 0), 1);
   const tracks: PosterTrack[] = raw.map((t, i) => ({
     title: t.title_short || t.title || `Track ${i + 1}`,
