@@ -319,7 +319,7 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
       for (let x = x0; x <= x1; x += 2) {
         const tt = (x - x0) / (x1 - x0);
         while (k < bounds.length - 1 && tt > bounds[k][0]) k++;
-        if (x > x0) ph += 2 * Math.PI * (bounds[k][1] / 3) * (2 / (x1 - x0));
+        if (x > x0) ph += 2 * Math.PI * (bounds[k][1] / 4) * (2 / (x1 - x0));
         p += `${x === x0 ? "M" : "L"}${x} ${f1(yy - amp * Math.sin(ph))}`;
       }
       bounds.slice(0, -1).forEach(([f]) => {
