@@ -42,6 +42,8 @@
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .swatches { display: flex; height: 36px; border: 1.5px solid var(--ink); }
 .swatches span { flex: 1; }
+.tips { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 12px 0 0; padding-left: 18px; }
+.tips li { margin: 2px 0; }
 .note { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 8px 0; }
 .stage { background: var(--soft); padding: clamp(10px, 3vw, 28px); display: grid; place-items: center; }
 .poster { width: 100%; max-width: 760px; box-shadow: 0 10px 40px rgba(0, 0, 0, .25); line-height: 0; }

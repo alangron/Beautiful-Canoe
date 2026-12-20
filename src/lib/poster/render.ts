@@ -232,7 +232,7 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
       let p = `M${mx} ${f1(base)}`;
       r.ys.forEach((v, j) => (p += `L${f1(mx + (j / steps) * mw)} ${f1(base - v * A)}`));
       p += `L${R} ${f1(base)}Z`;
-      o += `<path d="${p}" fill="${C[i]}" fill-opacity=".72" stroke="${C[i]}" stroke-width="2" stroke-linejoin="round"/>`;
+      o += `<path d="${p}" fill="${C[i]}" fill-opacity=".15" stroke="${C[i]}" stroke-width="2.5" stroke-linejoin="round"/>`;
       o += `<line x1="${mx}" y1="${f1(base)}" x2="${R}" y2="${f1(base)}" stroke="var(--pi)" stroke-width="1" opacity=".5"/>`;
     });
     const ax = mx - 24;
