@@ -23,7 +23,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], rules: [], now });
   }
   const home = cityByKey(reader.homeCity);
-  const [artistRows, articleRows, gigRows, readerAlbumRows, releaseRows, homeGigRows] = await Promise.all([
+  const [artistRows, articleRows, gigRows, readerAlbumRows, releaseRows, homeGigRows] = await inOrder([
     db.select().from(artists).where(inArray(artists.key, keys)),
     db
       .select()
@@ -60,7 +60,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
   const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
-  const [pickArtistRows, wikiRows, reviewRows] = await Promise.all([
+  const [pickArtistRows, wikiRows, reviewRows] = await inOrder([
     pickKeys.length ? db.select().from(artists).where(inArray(artists.key, pickKeys)) : Promise.resolve([]),
     db
       .select()
@@ -90,4 +90,15 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   const keys2 = shownAlbums(issue).map((a) => coverKey(a.artist, a.title));
   const coverRows = keys2.length ? await db.select().from(covers).where(inArray(covers.key, keys2)) : [];
   return attachCovers(issue, new Map(coverRows.map((c) => [c.key, c])));
+}
+
+/**
+ * Runs queries one after another instead of all at once. Drizzle queries only start when awaited, so this
+ * keeps a single query in flight: firing several together through Supabase's transaction pooler could
+ * leave one stuck mid-reply until the database's statement timeout cancelled the issue.
+ */
+async function inOrder<T extends readonly unknown[]>(queries: [...T]): Promise<{ [K in keyof T]: Awaited<T[K]> }> {
+  const out: unknown[] = [];
+  for (const q of queries) out.push(await q);
+  return out as { [K in keyof T]: Awaited<T[K]> };
 }
