@@ -212,14 +212,16 @@ export function renderPoster(albums: PosterAlbum[], opts: RenderOptions): string
       let t = 0;
       const ks = d.tracks.map((tr) => {
         const c = (t + tr.seconds / 2) / run,
-          sg = Math.max((tr.seconds / run) * 0.55, 0.03);
+          sg = Math.max((tr.seconds / run) * 0.45, 0.025);
         t += tr.seconds;
         return [c, sg, Math.max(0, tr.popularity)];
       });
       const ys: number[] = [];
       for (let j = 0; j <= steps; j++) {
         const xv = j / steps;
-        ys.push(ks.reduce((a, [c, sg, p]) => a + p * Math.exp(-((xv - c) ** 2) / (2 * sg * sg)), 0));
+        // Each track is its own bump and the ridge follows the tallest one, so the highest point is always
+        // the most popular track (adding bumps up let runs of neighbouring songs out-peak it).
+        ys.push(ks.reduce((a, [c, sg, p]) => Math.max(a, p * Math.exp(-((xv - c) ** 2) / (2 * sg * sg))), 0));
       }
       const top = Math.max(...ys) || 1,
         hi = d.tracks.reduce((b, tr, k) => (tr.popularity > d.tracks[b].popularity ? k : b), 0);
