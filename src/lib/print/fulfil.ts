@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import { siteUrl } from "@/lib/email";
 import { createPrintOrder } from "@/lib/prodigi";
-import { SKU } from "./catalogue";
+import { DELIVERY, PRICE, SKU, isRegion } from "./catalogue";
 import { designFromMetadata, signSession } from "./design";
 import { stripe } from "./stripe";
 
@@ -23,6 +23,11 @@ export async function fulfilCheckout(sessionId: string): Promise<FulfilResult> {
 
   const design = designFromMetadata(s.metadata);
   if (!design) throw new Error(`session ${sessionId} has no design`);
+  // The session must charge what this design and region cost, so a mismatched session never prints.
+  const region = s.metadata?.region;
+  if (!isRegion(region) || s.currency !== "gbp" || s.amount_total !== PRICE[design.size] + DELIVERY[region]) {
+    throw new Error(`session ${sessionId} amount doesn't match its design`);
+  }
   const ship = s.collected_information?.shipping_details;
   if (!ship?.address?.country || !ship.address.line1) throw new Error(`session ${sessionId} has no shipping address`);
   const a = ship.address;
