@@ -285,7 +285,7 @@ function festivalQueue<T extends { follows: boolean; score: number }>(acts: T[])
 
 /** One line on why an act's album is suggested, the same on the page and in the email. */
 export function homeworkReason(a: HomeworkAct): string {
-  const why = { new: "Their latest album", acclaimed: "A well-reviewed place to start", popular: "Their most played on Last.fm", favourite: "Your favourite of theirs" }[a.why];
+  const why = { new: "Their latest album", acclaimed: "A well-reviewed place to start", popular: "One of their most played on Last.fm", favourite: "Your favourite of theirs" }[a.why];
   if (a.why === "favourite") return `${why}, played ${a.plays} times: give it another spin`;
   if (a.plays > 0) return `${a.why === "acclaimed" ? "Well reviewed" : why}. You've played it ${a.plays} ${a.plays === 1 ? "time" : "times"}`;
   if (a.follows) return `${a.why === "acclaimed" ? "Well reviewed" : why}. You haven't played it yet`;

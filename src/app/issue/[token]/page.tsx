@@ -410,12 +410,6 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     <RecommendationItem key={`${r.artist}-${r.title}`} r={r} token={token} />
                   ))}
                 </ul>}
-                {g.notes.map((n) => (
-                  <details key={n.summary} className="artists">
-                    <summary>{n.summary}</summary>
-                    <p className="off">{n.text}</p>
-                  </details>
-                ))}
                 {g.more.length > 0 && (
                   <details className="artists">
                     <summary>{g.more.length} more</summary>
@@ -426,6 +420,12 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                     </ul>
                   </details>
                 )}
+                {g.notes.map((n) => (
+                  <details key={n.summary} className="artists">
+                    <summary>{n.summary}</summary>
+                    <p className="off">{n.text}</p>
+                  </details>
+                ))}
               </div>
             ))}
           </div>
