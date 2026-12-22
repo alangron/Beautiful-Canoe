@@ -1,4 +1,5 @@
 import { type City, cityByKey, matchCity } from "./cities";
+import type { Relative } from "./family";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { artistKey } from "./text";
 import { type AffiliateRule, ticketLink } from "./tickets";
@@ -86,6 +87,21 @@ export type NewToYou = {
   /** Up to three of the reader's own artists that led to this one, strongest first. */
   because: string[];
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
+};
+/** "Family tree": an act the reader has never played, sharing people with one they do play. */
+export type FamilyTreePick = {
+  artist: string;
+  /** The reader's own artist it is linked to, and the people in common (see `connection` in family.ts). */
+  from: string;
+  people: Relative[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
+};
+/** A saved "Family tree" pick, as chosen by the discover job. */
+export type IssueFamilyPick = {
+  artist: string;
+  from: string;
+  people: Relative[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null };
 };
 /** A saved weekly pick, as chosen by the discover job. */
 export type IssueDiscovery = {
@@ -236,6 +252,8 @@ export type Issue = {
   likePicks: LikePick[];
   /** The week's new artist, or null when the discover job found none. */
   newToYou: NewToYou | null;
+  /** The week's side projects and related acts, best first. */
+  familyTree: FamilyTreePick[];
   /** All-time favourite albums barely played in the past 12 months. */
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
@@ -291,6 +309,7 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
     ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
     ...(issue.newToYou ? [{ artist: issue.newToYou.artist, title: issue.newToYou.album.title }] : []),
+    ...issue.familyTree.map((p) => ({ artist: p.artist, title: p.album.title })),
     // "If you like" acts link their artist page (empty title).
     ...issue.likePicks.map((p) => ({ artist: p.artist, title: "" })),
   ];
@@ -308,6 +327,7 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
     likePicks: issue.likePicks.map((p) => ({ ...p, deezerUrl: covers.get(coverKey(p.artist, ""))?.deezerUrl ?? p.deezerUrl })),
+    familyTree: issue.familyTree.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     newToYou: issue.newToYou && {
       ...issue.newToYou,
       album: { ...issue.newToYou.album, ...albumLinks(covers, issue.newToYou.artist, issue.newToYou.album.title) },
@@ -392,6 +412,8 @@ export function buildIssue(input: {
   goingGigs?: IssueGig[];
   /** This week's saved "New to you" pick. */
   discovery?: IssueDiscovery | null;
+  /** This week's saved "Family tree" picks, in order. */
+  familyPicks?: IssueFamilyPick[];
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -619,6 +641,7 @@ export function buildIssue(input: {
   return {
     likePicks,
     newToYou: d ? { ...d, album: { ...d.album, ...albumLinks(input.covers, d.artist, d.album.title) } } : null,
+    familyTree: (input.familyPicks ?? []).map((p) => ({ ...p, album: { ...p.album, ...albumLinks(input.covers, p.artist, p.album.title) } })),
     rediscover,
     yourTickets,
     outNow,

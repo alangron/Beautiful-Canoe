@@ -1,6 +1,10 @@
 {
   "crons": [
     {
+      "path": "/api/cron?part=family",
+      "schedule": "7 2 * * *"
+    },
+    {
       "path": "/api/cron?part=archive",
       "schedule": "7 3 * * *"
     },

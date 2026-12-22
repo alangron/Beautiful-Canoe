@@ -1,0 +1,164 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import { runDiscover } from "@/jobs/discover";
+import { runFamily } from "@/jobs/family";
+import type { AnyDb, Sources } from "@/jobs/weekly";
+import { chooseFamily, connection, type FamilyLink, type Part, rankFamily, type Relative } from "@/lib/family";
+import type { IssueAlbum } from "@/lib/issue";
+import { loadIssue } from "@/lib/load-issue";
+import { artistFamily, familyLinks, partsOf } from "@/lib/musicbrainz";
+
+const member = (over: Partial<Part> = {}): Part => ({ as: "member", ...over });
+const person = (name: string, from: Part = member(), to: Part = member(), dead?: boolean): Relative => ({ name, mbid: name.toLowerCase(), from, to, ...(dead ? { dead } : {}) });
+const link = (name: string, people = [person("Pat")]): FamilyLink => ({ key: name.toLowerCase(), name, mbid: `mb-${name.toLowerCase()}`, people });
+const album = (artist: string, title = "Debut"): IssueAlbum => ({
+  key: `${artist.toLowerCase()}|${title.toLowerCase()}`, artistKey: artist.toLowerCase(), title, year: 2020, studio: true, acclaimed: true,
+  scores: [{ source: "Pitchfork", text: "8.5/10", url: "https://pitchfork.com/x" }], wikiUrl: null,
+});
+
+describe("connection", () => {
+  const say = (...people: Relative[]) => connection("Aye", "Bee", people);
+  it("says who links two bands, and what they play in both", () => {
+    expect(say(person("Pat"))).toBe("Pat has been a member of both Aye and Bee.");
+    expect(say(person("Pat", member({ instruments: ["drums", "vocals"] }), member({ instruments: ["drums"] })))).toBe("Pat (drums) has been a member of both Aye and Bee.");
+    expect(say(person("Pat"), person("Sam"))).toBe("Pat and Sam have both been members of Aye and Bee.");
+    expect(say(person("Pat"), person("Sam"), person("Jo"), person("Al"))).toBe("Pat, Sam and 2 others have all been members of Aye and Bee.");
+    expect(say(person("Pat", member(), member(), true))).toBe("Pat was a member of both Aye and Bee.");
+  });
+  it("gives the order only when the dates are recorded", () => {
+    expect(say(person("Pat", member({ begin: 1999 }), member({ end: 1998 })))).toBe("Pat was in Bee before joining Aye.");
+    expect(say(person("Pat", member({ end: 1998 }), member({ begin: 1999 })))).toBe("Pat was in Aye, then joined Bee.");
+    expect(say(person("Pat", member({ begin: 1990 }), member({ begin: 1999 })))).toBe("Pat has been a member of both Aye and Bee.");
+  });
+  it("covers solo work, stage names and joint projects", () => {
+    const self: Part = { as: "self" }, alias: Part = { as: "alias" }, joint: Part = { as: "collaborator" };
+    expect(say(person("Bee", member(), self))).toBe("Bee has been a member of Aye. This is their music under their own name.");
+    expect(say(person("Pat", member(), alias))).toBe("Pat has been a member of Aye. Bee is a name they record under.");
+    expect(say(person("Aye", self, member()))).toBe("Aye, who you play, has been a member of Bee.");
+    expect(say(person("Aye", self, joint))).toBe("Aye, who you play, has collaborated on Bee.");
+    expect(say(person("Pat", alias, alias))).toBe("Pat records as both Aye and Bee.");
+    expect(say(person("Pat", alias, member()))).toBe("Pat, who records as Aye, has been a member of Bee.");
+    expect(say(person("Pat", member(), joint, true))).toBe("Pat was a member of Aye and collaborated on Bee.");
+  });
+});
+
+describe("MusicBrainz family links", () => {
+  const rel = (type: string, id: string, name: string, over = {}) => ({ type, direction: "forward", artist: { id, name, type: "Group" }, ...over });
+  it("merges spells in a band and drops orchestras and unrelated ties", () => {
+    const parts = partsOf({
+      id: "p", name: "Pat",
+      relations: [
+        rel("member of band", "a", "Aye", { begin: "1990-01", end: "1995", attributes: ["original", "drums (drum set)"] }),
+        rel("member of band", "a", "Aye", { begin: "2001", end: null }),
+        rel("member of band", "o", "Big Orchestra", { artist: { id: "o", name: "Big Orchestra", type: "Orchestra" } }),
+        rel("married", "x", "Someone"),
+      ],
+    });
+    expect(parts).toEqual([
+      { id: "p", name: "Pat", part: { as: "self" } },
+      { id: "a", name: "Aye", part: { as: "member", begin: 1990, end: undefined, instruments: ["drums"] } },
+    ]);
+  });
+  it("leaves out the same band under a new name", () => {
+    const act = { id: "a", name: "Aye", relations: [rel("artist rename", "old", "Old Aye")] };
+    const pat = { id: "p", name: "Pat", relations: [rel("member of band", "a", "Aye"), rel("member of band", "old", "Old Aye"), rel("member of band", "b", "Bee")] };
+    expect(familyLinks(act, [pat]).map((l) => l.name)).toEqual(["Pat", "Bee"]);
+  });
+  it("finds the right artist through an album, trying the next when two namesakes share a title", async () => {
+    const urls: string[] = [];
+    const credit = (id: string) => ({ "artist-credit": [{ name: "Aye", artist: { id, name: "Aye" } }] });
+    const f = (async (u: string) => {
+      const url = decodeURIComponent(u.replace(/\+/g, " "));
+      urls.push(url);
+      const body = url.includes('"Aye" AND')
+        ? { "release-groups": [{ id: "1", title: "Aye", ...credit("a") }, { id: "2", title: "Aye", ...credit("wrong") }] }
+        : url.includes('"Second" AND')
+          ? { "release-groups": [{ id: "3", title: "Second", ...credit("a") }] }
+          : url.includes("artist/a?")
+            ? { id: "a", name: "Aye", type: "Group", relations: [{ ...rel("member of band", "p", "Pat"), direction: "backward" }] }
+            : { id: "p", name: "Pat", type: "Person", relations: [rel("member of band", "a", "Aye"), rel("member of band", "b", "Bee")] };
+      return new Response(JSON.stringify(body));
+    }) as unknown as typeof fetch;
+    const found = await artistFamily("Aye", ["Aye", "Second"], f, async () => {});
+    expect(found?.mbid).toBe("a");
+    expect(found?.links.map((l) => l.name)).toEqual(["Pat", "Bee"]);
+    expect(urls).toHaveLength(4);
+    expect(await artistFamily("Aye", ["Aye"], f, async () => {})).toBeNull();
+  });
+});
+
+describe("choosing", () => {
+  const info = async () => ({ listeners: 1, tags: [], plays: 0 });
+  it("takes each artist's turn before anyone's second, and gives recently used artists a rest", async () => {
+    const top = [{ name: "Fave", weight: 3, links: [link("One"), link("Two")] }, { name: "Other", weight: 1, links: [link("Three")] }];
+    const candidates = rankFamily({ top, exclude: new Set(), used: [] });
+    const picks = await chooseFamily({ candidates, albums: ["One", "Two", "Three"].map((n) => album(n)), hideKids: true, info, madeBy: async () => true });
+    expect(picks.map((p) => p.artist)).toEqual(["One", "Three", "Two"]);
+    expect(rankFamily({ top, exclude: new Set(["one"]), used: ["Fave", "Fave"] }).map((c) => c.link.name)).toEqual(["Three", "Two"]);
+  });
+  it("skips acts already played, unreviewed, or whose album is by a namesake", async () => {
+    const candidates = rankFamily({ top: [{ name: "Fave", weight: 1, links: ["Played", "Unreviewed", "Namesake", "Right"].map((n) => link(n)) }], exclude: new Set(), used: [] });
+    const picks = await chooseFamily({
+      candidates,
+      albums: ["Played", "Namesake", "Right"].map((n) => album(n)),
+      hideKids: true,
+      info: async (n) => ({ listeners: 1, tags: [], plays: n === "Played" ? 2 : 0 }),
+      madeBy: async (id) => id !== "mb-namesake",
+    });
+    expect(picks.map((p) => p.artist)).toEqual(["Right"]);
+  });
+});
+
+describe("family jobs", () => {
+  const NOW = new Date("2026-12-05T02:07:00Z"); // a Saturday
+  let db: AnyDb;
+  let asked: [string, string[]][];
+  const src = {
+    family: async (name: string, albums: string[]) => {
+      asked.push([name, albums]);
+      return name === "Converge" ? { mbid: "mb-converge", links: [link("Mutoid Man", [person("Ben Koller")]), link("New Pick")] } : null;
+    },
+    albumIsBy: async () => true,
+    similar: async () => [{ name: "New Pick", match: 1 }],
+    artistInfo: async () => ({ listeners: 1000, tags: [], plays: 0 }),
+    cover: async () => ({ coverUrl: "https://c/1.jpg", deezerUrl: "https://www.deezer.com/album/1" }),
+  } as unknown as Sources;
+
+  beforeEach(async () => {
+    asked = [];
+    db = drizzle(new PGlite(), { schema }) as unknown as AnyDb;
+    await migrate(db as never, { migrationsFolder: "./drizzle" });
+    const [r] = await db.insert(schema.readers).values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2026-11-28T09:00:00Z") }).returning();
+    await db.insert(schema.artists).values([{ key: "geese", name: "Geese" }, { key: "converge", name: "Converge" }]);
+    await db.insert(schema.readerArtists).values([{ readerId: r.id, artistKey: "geese", weight: 1 }, { readerId: r.id, artistKey: "converge", weight: 2 }]);
+    await db.insert(schema.readerAlbums).values([
+      { readerId: r.id, albumKey: "converge|a", artistKey: "converge", title: "You Fail Me", plays: 5 },
+      { readerId: r.id, albumKey: "converge|b", artistKey: "converge", title: "Jane Doe (Deluxe Edition)", plays: 50 },
+    ]);
+    await db.insert(schema.albums).values([album("Mutoid Man"), album("New Pick")].map((a) => ({ ...a })));
+  });
+
+  it("looks up the most-played artist first, once, and keeps the links", async () => {
+    expect(await runFamily(db, src, NOW)).toEqual({ checked: 2, unidentified: 1, links: 2, left: 0, errors: [] });
+    expect(asked).toEqual([["Converge", ["Jane Doe", "You Fail Me"]]]); // no albums to identify Geese by
+    expect(await runFamily(db, src, NOW)).toMatchObject({ checked: 0 });
+    expect(await runFamily(db, src, NOW, 0)).toMatchObject({ checked: 0 });
+  });
+
+  it("picks acts for the week without repeating New to you, and says how they're linked", async () => {
+    await runFamily(db, src, NOW);
+    expect(await runDiscover(db, src, NOW)).toMatchObject({ picked: 1, family: 1, errors: [] });
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.newToYou?.artist).toBe("New Pick");
+    expect(issue.familyTree).toMatchObject([{ artist: "Mutoid Man", from: "Converge", album: { title: "Debut", cover: "https://c/1.jpg" } }]);
+    const [p] = issue.familyTree;
+    expect(connection(p.from, p.artist, p.people)).toBe("Ben Koller has been a member of both Converge and Mutoid Man.");
+    // Next week both are used up.
+    const next = new Date(NOW.getTime() + 7 * 86_400_000);
+    expect(await runDiscover(db, src, next)).toMatchObject({ picked: 0, family: 0, errors: [] });
+    expect((await loadIssue(db, "tok", next))!.familyTree).toEqual([]);
+  });
+});

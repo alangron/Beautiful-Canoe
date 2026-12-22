@@ -6,7 +6,7 @@ import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
 import { affiliateRules } from "./tickets";
 
-const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, albums, artists, articles, gigs, releases, reviews, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, readerFamilyPicks, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -78,6 +78,11 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     .select()
     .from(readerDiscoveries)
     .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime())), eq(readerDiscoveries.plays, 0)));
+  const familyRows = await db
+    .select()
+    .from(readerFamilyPicks)
+    .where(and(eq(readerFamilyPicks.readerId, reader.id), eq(readerFamilyPicks.week, isoDay(issueSaturday(now).getTime()))))
+    .orderBy(readerFamilyPicks.position);
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -91,6 +96,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
     discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
+    familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: f.album })),
     rules: affiliateRules(),
     now,
   });

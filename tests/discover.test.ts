@@ -136,7 +136,7 @@ describe("discover job", () => {
 
   it("picks one new artist a week, keeps it all week and never repeats it", async () => {
     expect((await loadIssue(db, "tok", NOW))!.newToYou).toBeNull();
-    expect(await runDiscover(db, src, NOW)).toEqual({ similar: 3, picked: 1, noPick: 0, errors: [] });
+    expect(await runDiscover(db, src, NOW)).toEqual({ similar: 3, picked: 1, noPick: 0, family: 0, errors: [] });
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.newToYou).toMatchObject({
       artist: "First Pick",
