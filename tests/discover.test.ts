@@ -173,8 +173,8 @@ describe("discover job", () => {
     await runDiscover(db, src, NOW);
     const mail = renderIssueEmail((await loadIssue(db, "tok", NOW))!, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u" });
     expect(mail.html).toContain("New to you");
-    expect(mail.html).toContain("Because you play <b>Geese</b>. You've never played them: start with this album.");
-    expect(mail.text).toContain("- First Pick: Debut (because you play Geese) https://www.deezer.com/album/1");
+    expect(mail.html).toContain("Because you play <b style=\"color:#d51007\">Geese</b>. You've never played them: start with this album.");
+    expect(mail.text).toContain("- First Pick: Debut (2021) · Because you play Geese. You've never played them: start with this album. https://www.deezer.com/album/1");
   });
 
   it("stops cleanly when it runs out of time", async () => {

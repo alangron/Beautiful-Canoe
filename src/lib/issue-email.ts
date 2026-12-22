@@ -1,5 +1,5 @@
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
-import { listOf } from "./text";
+import { type RecItem, type RecText, recommendations } from "./recommendations";
 
 type Links = { issueUrl: string; unsubscribeUrl: string; settingsUrl?: string; kofiUrl?: string; first?: boolean };
 type ScoreList = { source: string; text: string; url: string | null }[];
@@ -16,6 +16,9 @@ const long = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month:
 
 function h2(title: string) {
   return `<h2 style="font-family:Impact,'Anton',${SANS};font-size:26px;font-weight:normal;letter-spacing:.5px;margin:28px 0 8px;border-top:4px solid #111;padding-top:10px">${esc(title)}</h2>`;
+}
+function h3(title: string) {
+  return `<h3 style="font-family:Impact,'Anton',${SANS};font-size:20px;font-weight:normal;letter-spacing:.3px;margin:22px 0 4px">${esc(title)}</h3>`;
 }
 function intro(text: string) {
   return `<p style="font-family:${SANS};font-size:13px;color:#666;margin:0 0 10px">${esc(text)}</p>`;
@@ -60,6 +63,18 @@ function release(r: ReleaseRow, withReviews: boolean) {
     : "";
   return item(
     `${cover(r.cover)}${who(`${r.artist} · ${day(r.date)}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}${r.type === "EP" ? " (EP)" : ""}</div>${reviews}${deezer(r.deezerUrl, r.spotifyUrl)}`,
+  );
+}
+const plain = (t: RecText) => t.map((x) => (typeof x === "string" ? x : "b" in x ? x.b : x.i)).join("");
+const rich = (t: RecText) =>
+  t.map((x) => (typeof x === "string" ? esc(x) : "b" in x ? `<b style="color:${RED}">${esc(x.b)}</b>` : `<i>${esc(x.i)}</i>`)).join("");
+/** One album in any Recommendations subsection. */
+function recommendation(r: RecItem) {
+  const tickets = r.gig
+    ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${r.gig.link ? link(r.gig.link, "Tickets ↗") : ""}${r.gig.soldOut ? ` <span style="color:${RED}">SOLD OUT</span>` : ""}${r.gig.going ? ` <span style="color:${RED}">GOING</span>` : ""}</div>`
+    : "";
+  return item(
+    `${cover(r.cover)}${who(`${r.artist}${r.when ? ` · ${r.when}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}</div>${r.why.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${rich(r.why)}</div>` : ""}${scores(r.scores ?? [], r.wikiUrl ?? null, "Acclaimed by")}${deezer(r.deezerUrl, r.spotifyUrl)}${tickets}`,
   );
 }
 function gigTable(rows: GigRow[]) {
@@ -118,40 +133,24 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     body.push(h2("Out now"), intro("New albums and EPs from the past fortnight, with their reviews so far."), ...issue.outNow.map((r) => release(r, true)));
     text.push("OUT NOW", ...issue.outNow.map((r) => `- ${r.artist}: ${r.title} (${r.date}) ${r.deezerUrl}`), "");
   }
-  if (issue.gaps.length) {
-    body.push(
-      h2("Gaps in your collection"),
-      intro("Well-reviewed albums by artists you play a lot, that you've barely played."),
-      ...issue.gaps.map((g) =>
-        item(
-          `${cover(g.cover)}${who(`${g.artist}${g.year ? ` · ${g.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(g.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${g.plays} ${g.plays === 1 ? "play" : "plays"}</b> · you've played <i>${esc(g.favourite.title)}</i> ${g.favourite.plays} times</div>${scores(g.scores, null, "Acclaimed by")}${deezer(g.deezerUrl, g.spotifyUrl)}`,
-        ),
-      ),
-    );
-    text.push("GAPS IN YOUR COLLECTION", ...issue.gaps.map((g) => `- ${g.artist}: ${g.title} (${g.plays} plays) ${g.deezerUrl}`), "");
-  }
-  if (issue.newToYou) {
-    const { artist, because, album } = issue.newToYou;
-    body.push(
-      h2("New to you"),
-      intro("One artist a week you've never played, chosen from the ones you do."),
-      item(
-        `${cover(album.cover)}${who(`${artist}${album.year ? ` · ${album.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(album.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0">Because you play <b>${esc(listOf(because))}</b>. You've never played them: start with this album.</div>${scores(album.scores, album.wikiUrl, "Acclaimed by")}${deezer(album.deezerUrl, album.spotifyUrl)}`,
-      ),
-    );
-    text.push("NEW TO YOU", `- ${artist}: ${album.title} (because you play ${listOf(because)}) ${album.deezerUrl}`, "");
-  }
-  if (issue.rediscover.length) {
-    body.push(
-      h2("Loved, lately untouched"),
-      intro("Albums high in your all-time plays that you've barely played in the past year."),
-      ...issue.rediscover.map((r) =>
-        item(
-          `${cover(r.cover)}${who(r.artist)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(r.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0"><b style="color:${RED}">${r.plays} plays</b> all time · ${r.recentPlays} in the past 12 months</div>${deezer(r.deezerUrl, r.spotifyUrl)}`,
-        ),
-      ),
-    );
-    text.push("LOVED, LATELY UNTOUCHED", ...issue.rediscover.map((r) => `- ${r.artist}: ${r.title} (${r.plays} plays, ${r.recentPlays} this year) ${r.deezerUrl}`), "");
+  const recs = recommendations(issue);
+  if (recs.length) {
+    body.push(h2("Recommendations"));
+    text.push("RECOMMENDATIONS");
+    for (const g of recs) {
+      body.push(h3(g.title), intro(g.intro), ...g.items.map(recommendation));
+      text.push(`${g.title}:`, ...g.items.map((r) => `- ${r.artist}: ${r.title}${r.when ? ` (${r.when})` : ""}${r.why.length ? ` · ${plain(r.why)}` : ""} ${r.gig?.link ?? r.deezerUrl}`));
+      for (const n of g.notes) {
+        body.push(`<p style="font-family:${SANS};font-size:13px">${link(`${links.issueUrl}#${g.id}`, `${n.summary} →`)}</p>`);
+        text.push(`${n.summary}: ${links.issueUrl}#${g.id}`);
+      }
+      if (g.more.length) {
+        const all = g.items.length + g.more.length;
+        body.push(`<p style="font-family:${SANS};font-size:13px">${link(`${links.issueUrl}#${g.id}`, `See all ${all} →`)}</p>`);
+        text.push(`See all ${all}: ${links.issueUrl}#${g.id}`);
+      }
+    }
+    text.push("");
   }
   if (issue.radar.length) {
     body.push(h2("Release radar"), intro("Every upcoming album and EP with a confirmed release date."), ...issue.radar.map((r) => release(r, false)));
@@ -180,30 +179,6 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
   if (!issue.justAnnounced.length && !coming.length) {
     body.push(intro(`No gigs found for your artists in ${cities} yet.`));
   }
-  if (issue.picks.length) {
-    const home = issue.cities[0]?.name ?? "Home";
-    body.push(
-      intro(`${home} picks: acclaimed artists, playing soon`),
-      ...issue.picks.map((p) =>
-        item(
-          `${cover(p.album.cover)}${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(p.album.title)}${p.album.year ? ` (${p.album.year})` : ""}</div><div style="font-family:${SANS};font-size:13px;color:#666">${p.albumPlays ? `You've played it ${p.albumPlays} times` : p.follows ? "You haven't played this album yet" : "New to you"}</div>${scores(p.album.scores, p.album.wikiUrl, "Acclaimed by")}${deezer(p.album.deezerUrl, p.album.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
-        ),
-      ),
-    );
-    text.push(`${home} picks:`, ...issue.picks.map((p) => `- ${p.date} ${p.artist} (${p.album.title}) ${p.link ?? ""}`));
-  }
-  if (issue.likePicks.length) {
-    body.push(
-      intro(`If you like…: acts playing in ${issue.cities[0]?.name ?? "your city"} in the next six months that are similar to artists you love`),
-      ...issue.likePicks.map((p) =>
-        item(
-          `${who(`${p.artist} · ${day(p.date)} · ${p.venue}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">If you like ${esc(p.because)}</div>${deezer(p.deezerUrl, p.spotifyUrl)}${p.link ? `<div style="font-family:${SANS};font-size:13px;font-weight:bold">${link(p.link, "Tickets ↗")}</div>` : ""}`,
-        ),
-      ),
-    );
-    text.push("If you like:", ...issue.likePicks.map((p) => `- ${p.date} ${p.artist} (if you like ${p.because}) ${p.link ?? ""}`));
-  }
-
   const checkedCount = issue.covered.length + issue.nothingNew.length;
   body.push(
     `<p style="font-family:${SANS};font-size:13px;color:#666;margin:24px 0 0">This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you. ${link(`${links.issueUrl}#artists`, "See which", "color:#666")}</p>`,
