@@ -455,6 +455,8 @@ export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers
 export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150 };
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
+/** When Deezer misses started falling back to the artist's page; older misses are looked up again. */
+const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-22T12:00:00Z");
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
@@ -560,7 +562,12 @@ export async function runExtra(
     }
     const keys = [...wanted.keys()];
     const known = keys.length ? await db.select().from(covers).where(inArray(covers.key, keys)) : [];
-    const fresh = new Set(known.filter((c) => c.coverUrl || c.checkedAt > new Date(now.getTime() - 30 * DAY)).map((c) => c.key));
+    // Misses are retried after a month. Misses from before the artist-page fallback get one more look straight away.
+    const fresh = new Set(
+      known
+        .filter((c) => c.coverUrl || (c.checkedAt > new Date(now.getTime() - 30 * DAY) && (c.deezerUrl || c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM)))
+        .map((c) => c.key),
+    );
     for (const key of keys.filter((k) => !fresh.has(k)).slice(0, limits.covers)) {
       const a = wanted.get(key)!;
       if (timeUp("covers")) break;
