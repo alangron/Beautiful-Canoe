@@ -113,7 +113,7 @@ describe("discover job", () => {
     await migrate(db as never, { migrationsFolder: "./drizzle" });
     const [r] = await db
       .insert(schema.readers)
-      .values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2026-11-28T09:00:00Z") })
+      .values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2026-11-28T09:00:00Z"), confirmedAt: new Date("2026-11-28T09:00:00Z") })
       .returning();
     await db.insert(schema.artists).values([
       { key: "geese", name: "Geese", tags: ["indie rock"] },

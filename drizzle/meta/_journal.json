@@ -78,6 +78,13 @@
       "when": 1797939525466,
       "tag": "0010_new_to_you",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797966673841,
+      "tag": "0014_confirm_email",
+      "breakpoints": true
     }
   ]
 }

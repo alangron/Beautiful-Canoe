@@ -93,7 +93,7 @@ async function addReader() {
     homeCity: "sheffield",
     city2: "manchester",
     token: "tok",
-    createdAt: new Date("2026-11-28T09:00:00Z"),
+    createdAt: new Date("2026-11-28T09:00:00Z"), confirmedAt: new Date("2026-11-28T09:00:00Z"),
   });
 }
 
@@ -369,7 +369,7 @@ describe("daily job and issue", () => {
       lastfmUser: "someone",
       homeCity: "sheffield",
       token: "new",
-      createdAt: new Date("2026-12-07T20:00:00Z"), // Monday evening
+      createdAt: new Date("2026-12-07T20:00:00Z"), confirmedAt: new Date("2026-12-07T20:00:00Z"), // Monday evening
     });
     const monday = new Date("2026-12-07T20:30:00Z");
     await runDaily(db, fake, monday);

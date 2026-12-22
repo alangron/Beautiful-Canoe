@@ -27,6 +27,7 @@ export default function PrivacyPage() {
             </li>
             <li>The new artist we recommended to you each week, so you never get the same one twice.</li>
             <li>When we last emailed you, so you get one issue a week.</li>
+            <li>When you confirmed your email address. Sign-ups nobody confirms are deleted after a week.</li>
           </ul>
           <p>
             We don&apos;t use cookies, trackers or analytics, and we never see your Last.fm or Spotify password. Your
