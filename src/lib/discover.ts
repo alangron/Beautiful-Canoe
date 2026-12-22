@@ -3,7 +3,7 @@ import { albumKey, type ArtistInfo } from "./lastfm";
 import { type IssueAlbum, notAnAlbum, startHere } from "./issue";
 
 /**
- * "New to you": one artist a week the reader has hardly played, if at all, chosen from Last.fm's similar artists.
+ * "New to you": one artist a week the reader has never played, chosen from Last.fm's similar artists.
  * An artist similar to several of the reader's favourites beats one that is close to a single favourite.
  */
 
@@ -12,21 +12,19 @@ export const DISCOVER_TOP_ARTISTS = 100;
 /** Last.fm's long tail of faint matches says little, so weaker ones don't count. */
 export const DISCOVER_MIN_MATCH = 0.1;
 /** Only the best DISCOVER_SHORTLIST candidates have their plays and listeners looked up. */
-export const DISCOVER_SHORTLIST = 40;
-/** This many plays or more and an artist isn't new to the reader. */
-export const DISCOVER_MAX_PLAYS = 10;
+export const DISCOVER_SHORTLIST = 80;
 /** Artists with more Last.fm listeners than this are marked down: the reader has probably heard of them. */
 export const DISCOVER_POPULAR = 500_000;
 
 export type SimilarArtist = { key: string; name?: string; match: number };
 export type Candidate = { key: string; name: string; score: number; because: string[] };
-export type Discovery = { artistKey: string; artist: string; because: string[]; plays: number; album: IssueAlbum };
+export type Discovery = { artistKey: string; artist: string; because: string[]; album: IssueAlbum };
 
 /** Every artist similar to the reader's top artists, best first, with the favourites that led to it. */
 export function rankCandidates(opts: {
   /** The reader's artists, without any the kids' music filter hides. */
   top: { name: string; weight: number; similar: SimilarArtist[] }[];
-  /** Artist keys to leave out: anyone the reader is known to play, and past picks. */
+  /** Artist keys to leave out: anyone the reader is known to have played, and past picks. */
   exclude: Set<string>;
 }): Candidate[] {
   const found = new Map<string, { name: string; score: number; from: { name: string; score: number }[] }>();
@@ -62,9 +60,16 @@ export function startingAlbum(albums: IssueAlbum[]): IssueAlbum | undefined {
     .sort(startHere)[0];
 }
 
+/** The acts in a joint credit ("Freddie Gibbs & Madlib"), or none for a single act. */
+export function jointActs(name: string): string[] {
+  const parts = name.split(/\s+(?:&|feat\.?|ft\.?|with|x)\s+|,\s+/i).filter(Boolean);
+  return parts.length > 1 ? parts : [];
+}
+
 /**
  * The week's pick. Only candidates with a well-reviewed album count, so there is always an obvious place to start.
  * `info` gives a candidate's Last.fm listeners, tags and the reader's exact plays; one it can't find is passed over.
+ * Only an artist with no plays at all will do, and for a joint credit, none of its acts may have been played either.
  */
 export async function chooseDiscovery(opts: {
   candidates: Candidate[];
@@ -83,10 +88,12 @@ export async function chooseDiscovery(opts: {
     // Already beaten: listener numbers can only lower a score, and the rest of the list scores no higher.
     if (best && c.score <= best.score) break;
     const info = await opts.info(c.name);
-    if (!info || info.plays >= DISCOVER_MAX_PLAYS || (opts.hideKids && isKidsOrXmas(c.name, info.tags))) continue;
+    if (!info || info.plays !== 0 || (opts.hideKids && isKidsOrXmas(c.name, info.tags))) continue;
     const score = c.score * popularityFactor(info.listeners);
     if (!best || score > best.score) {
-      best = { score, pick: { artistKey: c.key, artist: c.name, because: c.because, plays: info.plays, album: { ...album, key: albumKey(c.name, album.title) } } };
+      const acts = await Promise.all(jointActs(c.name).map(opts.info));
+      if (acts.some((a) => a && a.plays !== 0)) continue;
+      best = { score, pick: { artistKey: c.key, artist: c.name, because: c.because, album: { ...album, key: albumKey(c.name, album.title) } } };
     }
   }
   return best?.pick ?? null;

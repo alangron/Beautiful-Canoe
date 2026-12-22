@@ -1,5 +1,5 @@
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
-import { listOf, newPlays } from "./text";
+import { listOf } from "./text";
 
 type Links = { issueUrl: string; unsubscribeUrl: string; settingsUrl?: string; kofiUrl?: string; first?: boolean };
 type ScoreList = { source: string; text: string; url: string | null }[];
@@ -131,12 +131,12 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     text.push("GAPS IN YOUR COLLECTION", ...issue.gaps.map((g) => `- ${g.artist}: ${g.title} (${g.plays} plays) ${g.deezerUrl}`), "");
   }
   if (issue.newToYou) {
-    const { artist, because, plays, album } = issue.newToYou;
+    const { artist, because, album } = issue.newToYou;
     body.push(
       h2("New to you"),
-      intro("One artist a week you've hardly played, if at all, chosen from the artists you do."),
+      intro("One artist a week you've never played, chosen from the ones you do."),
       item(
-        `${cover(album.cover)}${who(`${artist}${album.year ? ` · ${album.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(album.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0">Because you play <b>${esc(listOf(because))}</b>. ${esc(newPlays(plays))}: start with this album.</div>${scores(album.scores, album.wikiUrl, "Acclaimed by")}${deezer(album.deezerUrl, album.spotifyUrl)}`,
+        `${cover(album.cover)}${who(`${artist}${album.year ? ` · ${album.year}` : ""}`)}<div style="font-family:${SERIF};font-size:18px;margin:2px 0">${esc(album.title)}</div><div style="font-family:${SANS};font-size:13px;margin:2px 0">Because you play <b>${esc(listOf(because))}</b>. You've never played them: start with this album.</div>${scores(album.scores, album.wikiUrl, "Acclaimed by")}${deezer(album.deezerUrl, album.spotifyUrl)}`,
       ),
     );
     text.push("NEW TO YOU", `- ${artist}: ${album.title} (because you play ${listOf(because)}) ${album.deezerUrl}`, "");
