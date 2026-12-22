@@ -1,6 +1,6 @@
 {
-  "id": "58b49282-fac2-47fb-8a63-d249a0dd5b9d",
-  "prevId": "6f3648aa-1dd0-487a-b1c2-f5a33ce73104",
+  "id": "1c561077-87b9-49e0-b208-80dc78456744",
+  "prevId": "32563987-40b5-4733-ae26-27c42b9284ea",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -159,6 +159,44 @@
           "with": {}
         }
       },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.artist_families": {
+      "name": "artist_families",
+      "schema": "",
+      "columns": {
+        "artist_key": {
+          "name": "artist_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "mbid": {
+          "name": "mbid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "links": {
+          "name": "links",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -774,6 +812,96 @@
           "columns": [
             "reader_id",
             "week"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.reader_family_picks": {
+      "name": "reader_family_picks",
+      "schema": "",
+      "columns": {
+        "reader_id": {
+          "name": "reader_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "week": {
+          "name": "week",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artist_key": {
+          "name": "artist_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artist": {
+          "name": "artist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mbid": {
+          "name": "mbid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_artist": {
+          "name": "from_artist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "people": {
+          "name": "people",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "album": {
+          "name": "album",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reader_family_picks_reader_id_readers_id_fk": {
+          "name": "reader_family_picks_reader_id_readers_id_fk",
+          "tableFrom": "reader_family_picks",
+          "tableTo": "readers",
+          "columnsFrom": [
+            "reader_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "reader_family_picks_reader_id_week_artist_key_pk": {
+          "name": "reader_family_picks_reader_id_week_artist_key_pk",
+          "columns": [
+            "reader_id",
+            "week",
+            "artist_key"
           ]
         }
       },

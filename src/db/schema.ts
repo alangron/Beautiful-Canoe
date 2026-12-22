@@ -10,6 +10,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { FamilyLink, Relative } from "@/lib/family";
 
 /** A person who signed up. `token` is the secret in their issue URL. */
 export const readers = pgTable("readers", {
@@ -81,6 +82,40 @@ export const readerDiscoveries = pgTable(
       .notNull(),
   },
   (t) => [primaryKey({ columns: [t.readerId, t.week] })],
+);
+
+/** Acts sharing a person with an artist (side projects, other bands, solo work), from MusicBrainz. Shared by every reader. */
+export const artistFamilies = pgTable("artist_families", {
+  artistKey: text("artist_key").primaryKey(),
+  /** Null when the artist couldn't be identified for certain. */
+  mbid: text("mbid"),
+  links: jsonb("links").$type<FamilyLink[]>().notNull().default([]),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+});
+
+/** The "Family tree" acts chosen for a reader each week. Kept, so nobody is recommended twice. */
+export const readerFamilyPicks = pgTable(
+  "reader_family_picks",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    /** The issue's Saturday, YYYY-MM-DD. */
+    week: text("week").notNull(),
+    artistKey: text("artist_key").notNull(),
+    /** Order in the issue, from 0. */
+    position: integer("position").notNull(),
+    artist: text("artist").notNull(),
+    mbid: text("mbid").notNull(),
+    /** The reader's own artist it is linked to, and the people they share. */
+    fromArtist: text("from_artist").notNull(),
+    people: jsonb("people").$type<Relative[]>().notNull(),
+    /** The acclaimed album to start with. */
+    album: jsonb("album")
+      .$type<{ title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null }>()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.week, t.artistKey] })],
 );
 
 /** Gigs a reader has said they're going to ("I'm going"), keyed by the gig id. */

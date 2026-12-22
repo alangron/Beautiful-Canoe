@@ -8,7 +8,7 @@ import { artistKey } from "./text";
 import { affiliateRules } from "./tickets";
 import { HOMEWORK_FESTIVAL_DAYS } from "./homework";
 
-const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, albums, artists, articles, gigs, releases, reviews, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, readerFamilyPicks, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -96,6 +96,11 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     .select()
     .from(readerDiscoveries)
     .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime())), eq(readerDiscoveries.plays, 0)));
+  const familyRows = await db
+    .select()
+    .from(readerFamilyPicks)
+    .where(and(eq(readerFamilyPicks.readerId, reader.id), eq(readerFamilyPicks.week, isoDay(issueSaturday(now).getTime()))))
+    .orderBy(readerFamilyPicks.position);
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -109,6 +114,7 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
     discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
+    familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: f.album })),
     rules: affiliateRules(),
     now,
   });

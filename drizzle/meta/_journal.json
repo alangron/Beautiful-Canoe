@@ -87,9 +87,16 @@
       "breakpoints": true
     },
     {
+      "idx": 12,
+      "version": "7",
+      "when": 1797967264260,
+      "tag": "0012_family_tree",
+      "breakpoints": true
+    },
+    {
       "idx": 13,
       "version": "7",
-      "when": 1797966749934,
+      "when": 1797967505420,
       "tag": "0013_share_bookmarks",
       "breakpoints": true
     }
