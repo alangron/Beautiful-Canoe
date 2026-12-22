@@ -4,9 +4,11 @@ import { cityByKey } from "./cities";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
+import { artistKey } from "./text";
 import { affiliateRules } from "./tickets";
+import { HOMEWORK_FESTIVAL_DAYS } from "./homework";
 
-const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, albums, artists, articles, gigs, releases, reviews, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, readerFamilyPicks, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -24,7 +26,19 @@ export async function acclaimedAlbums(db: AnyDb, artistKeys: string[]): Promise<
 /** Load everything a reader's issue needs and build it. Returns null for an unknown token. */
 export async function loadIssue(db: AnyDb, token: string, now = new Date()): Promise<Issue | null> {
   const [reader] = await db.select().from(readers).where(eq(readers.token, token)).limit(1);
-  if (!reader) return null;
+  return reader ? loadFor(db, reader, now) : null;
+}
+
+/**
+ * The read-only copy of a reader's issue that others see. The gigs they're going to are never loaded, so nothing
+ * built from them (Your tickets, "Going" marks, homework) can show where they'll be.
+ */
+export async function loadSharedIssue(db: AnyDb, readerId: string, now = new Date()): Promise<Issue | null> {
+  const [reader] = await db.select().from(readers).where(eq(readers.id, readerId)).limit(1);
+  return reader ? loadFor(db, reader, now, true) : null;
+}
+
+async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date, shared = false): Promise<Issue> {
   const ra = await db
     .select({ artistKey: readerArtists.artistKey, weight: readerArtists.weight })
     .from(readerArtists)
@@ -67,9 +81,13 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
       : Promise.resolve([]),
   ]);
   // Gigs the reader marked "I'm going", whoever is playing.
-  const goingIds = (await db.select({ id: readerGigs.gigId }).from(readerGigs).where(eq(readerGigs.readerId, reader.id))).map((r) => r.id);
-  const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
-  const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
+  const goingRows = (
+    shared ? [] : await db.select({ gig: gigs, markedAt: readerGigs.createdAt }).from(readerGigs).innerJoin(gigs, eq(readerGigs.gigId, gigs.id)).where(eq(readerGigs.readerId, reader.id))
+  ).map((r) => ({ ...r.gig, markedAt: r.markedAt }));
+  // Everyone else on those bills, for "Do your homework", once the gig is close enough to show.
+  const homeworkUntil = isoDay(now.getTime() + HOMEWORK_FESTIVAL_DAYS * DAY);
+  const billKeys = goingRows.filter((g) => g.date <= homeworkUntil).flatMap((g) => g.lineup.map(artistKey));
+  const pickKeys = [...new Set([...[...homeGigRows, ...goingRows].map((g) => g.artistKey), ...billKeys])].filter((k) => k && !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
   const pickArtistRows = pickKeys.length ? await db.select().from(artists).where(inArray(artists.key, pickKeys)) : [];
   const albumRows = await acclaimedAlbums(db, allKeys);
@@ -78,6 +96,11 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     .select()
     .from(readerDiscoveries)
     .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime())), eq(readerDiscoveries.plays, 0)));
+  const familyRows = await db
+    .select()
+    .from(readerFamilyPicks)
+    .where(and(eq(readerFamilyPicks.readerId, reader.id), eq(readerFamilyPicks.week, isoDay(issueSaturday(now).getTime()))))
+    .orderBy(readerFamilyPicks.position);
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -91,6 +114,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
     discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
+    familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: f.album })),
     rules: affiliateRules(),
     now,
   });

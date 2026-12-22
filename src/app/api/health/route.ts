@@ -41,6 +41,7 @@ export async function GET(request: Request) {
             (select count(*)::int from artists) as artists,
             (select count(*)::int from artists where gigs_at is not null) as artists_gig_checked,
             (select count(*)::int from artists where releases_at is not null) as artists_release_checked,
+            (select count(*)::int from artist_families) as artists_family_checked,
             (select json_object_agg(kind, n) from (select kind, count(*)::int n from articles group by kind) a) as articles,
             (select json_object_agg(source, n) from (select source, count(*)::int n from gigs group by source) g) as gigs,
             (select count(*)::int from releases) as releases`,
@@ -110,8 +111,10 @@ async function checkIssue(token: string) {
       watch: issue.watch.length,
       picks: issue.picks.length,
       likePicks: issue.likePicks.length,
+      familyTree: issue.familyTree.length,
       rediscover: issue.rediscover.length,
       yourTickets: issue.yourTickets.length,
+      homework: issue.homework.map((w) => ({ festival: w.festival, acts: w.acts.length, others: w.others.length, pending: w.pending })),
       gaps: issue.gaps.length,
       gigs: { justAnnounced: issue.justAnnounced.length, comingUp: issue.comingUp.length },
     });

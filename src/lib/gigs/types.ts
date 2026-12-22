@@ -7,6 +7,8 @@ export type FoundGig = {
   lat: number | null;
   lon: number | null;
   lineup: string[];
+  /** The event's own name, e.g. a festival's. */
+  eventName?: string | null;
   ticketUrl: string | null;
   soldOut: boolean;
   source: "bandsintown" | "ticketmaster" | "skiddle" | "jambase";

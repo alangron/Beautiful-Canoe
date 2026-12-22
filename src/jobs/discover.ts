@@ -1,13 +1,14 @@
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
+import { chooseFamily, rankFamily } from "@/lib/family";
 import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
 import { artistKey } from "@/lib/text";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
-const { readers, readerArtists, readerAlbums, readerDiscoveries, artists, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerDiscoveries, readerFamilyPicks, artistFamilies, artists, covers } = schema;
 const DAY = 86_400_000;
 
 /** Similar artists are kept for each reader's top artists, as many as "If you like X" and "New to you" use. */
@@ -23,10 +24,11 @@ export const DISCOVER_BUDGET_MS = 240_000;
  * The discover job, run daily before the emails:
  * 1. Last.fm's similar artists for each reader's top artists, refreshed monthly.
  * 2. "New to you": one artist a week for each reader without a pick for the current issue, with its cover.
+ * 3. "Family tree": a few acts a week sharing a person with the reader's artists, from links the family job saved.
  * Its own job, so Last.fm lookups don't compete for time with MusicBrainz in the extra job.
  */
 export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = new Date(), budgetMs = DISCOVER_BUDGET_MS) {
-  const report = { similar: 0, picked: 0, noPick: 0, errors: [] as string[] };
+  const report = { similar: 0, picked: 0, noPick: 0, family: 0, errors: [] as string[] };
   const started = Date.now();
   // The first step gets at most half the time, so a backlog of lookups can't stop readers getting a pick.
   const spent = (share: number) => Date.now() - started >= budgetMs * share;
@@ -83,6 +85,13 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
     .select({ id: readerDiscoveries.readerId })
     .from(readerDiscoveries)
     .where(and(eq(readerDiscoveries.week, week), eq(readerDiscoveries.plays, 0)));
+  // The extra job finds covers for everything else, but it has already run by now.
+  const saveCover = async (artist: string, title: string) => {
+    if (!src.cover) return;
+    const key = coverKey(artist, title);
+    const [known] = await db.select({ key: covers.key }).from(covers).where(eq(covers.key, key));
+    if (!known) await db.insert(covers).values({ key, ...(await src.cover(artist, title)), checkedAt: now }).onConflictDoNothing();
+  };
   const waiting = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
@@ -102,7 +111,10 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         .selectDistinct({ key: readerAlbums.artistKey })
         .from(readerAlbums)
         .where(eq(readerAlbums.readerId, r.id));
-      const past = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
+      const past = [
+        ...(await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id))),
+        ...(await db.select({ key: readerFamilyPicks.artistKey }).from(readerFamilyPicks).where(eq(readerFamilyPicks.readerId, r.id))),
+      ];
       const candidates = rankCandidates({
         top: mine.flatMap((m) => {
           const a = byKey.get(m.artistKey);
@@ -127,14 +139,66 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         .values({ readerId: r.id, week, ...row })
         .onConflictDoUpdate({ target: [readerDiscoveries.readerId, readerDiscoveries.week], set: row });
       report.picked++;
-      // The extra job finds covers for everything else, but it has already run by now.
-      if (src.cover) {
-        const key = coverKey(pick.artist, title);
-        const [known] = await db.select({ key: covers.key }).from(covers).where(eq(covers.key, key));
-        if (!known) await db.insert(covers).values({ key, ...(await src.cover(pick.artist, title)), checkedAt: now }).onConflictDoNothing();
-      }
+      await saveCover(pick.artist, title);
     } catch (e) {
       report.errors.push(`new to you ${r.id}: ${(e as Error).message}`);
+    }
+  }
+
+  // Family tree comes after "New to you", so the two never pick the same artist.
+  const { albumIsBy } = src;
+  if (!albumIsBy) return report;
+  const hasFamily = db.select({ id: readerFamilyPicks.readerId }).from(readerFamilyPicks).where(eq(readerFamilyPicks.week, week));
+  const noFamily = await db
+    .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
+    .from(readers)
+    .where(and(isNotNull(readers.confirmedAt), sql`${readers.id} not in ${hasFamily}`));
+  for (const r of noFamily) {
+    if (spent(1)) {
+      report.errors.push("stopped at family tree: out of time, the rest carries over to tomorrow");
+      break;
+    }
+    try {
+      const mine = byReader.get(r.id) ?? [];
+      if (!mine.length) continue;
+      const rows = await db
+        .select({ key: artists.key, name: artists.name, tags: artists.tags, links: artistFamilies.links })
+        .from(artistFamilies)
+        .innerJoin(artists, eq(artists.key, artistFamilies.artistKey))
+        .where(inArray(artistFamilies.artistKey, mine.map((m) => m.artistKey)));
+      const byKey = new Map(rows.map((a) => [a.key, a]));
+      const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
+      const discovered = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
+      const past = await db
+        .select({ key: readerFamilyPicks.artistKey, from: readerFamilyPicks.fromArtist })
+        .from(readerFamilyPicks)
+        .where(eq(readerFamilyPicks.readerId, r.id));
+      const candidates = rankFamily({
+        top: mine.flatMap((m) => {
+          const a = byKey.get(m.artistKey);
+          return a && !(r.hideKids && isKidsOrXmas(a.name, a.tags)) ? [{ name: a.name, weight: m.weight, links: a.links }] : [];
+        }),
+        exclude: new Set([...mine.map((m) => m.artistKey), ...[...played, ...discovered, ...past].map((p) => p.key)]),
+        used: past.map((p) => p.from),
+      });
+      const picks = await chooseFamily({
+        candidates,
+        albums: await acclaimedAlbums(db, candidates.map((c) => c.link.key)),
+        hideKids: r.hideKids,
+        info: (name) => artistInfo(name, r.user),
+        madeBy: albumIsBy,
+      });
+      for (const [position, p] of picks.entries()) {
+        const { title, year, scores, wikiUrl } = p.album;
+        await db
+          .insert(readerFamilyPicks)
+          .values({ readerId: r.id, week, position, artistKey: p.artistKey, artist: p.artist, mbid: p.mbid, fromArtist: p.from, people: p.people, album: { title, year, scores, wikiUrl } })
+          .onConflictDoNothing();
+        report.family++;
+        await saveCover(p.artist, title);
+      }
+    } catch (e) {
+      report.errors.push(`family tree ${r.id}: ${(e as Error).message}`);
     }
   }
   return report;

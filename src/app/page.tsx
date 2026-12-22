@@ -73,6 +73,9 @@ export default function Home({ searchParams }: PageProps<"/">) {
               <b>New to you</b>One artist a week you&apos;ve never played, picked from the ones you love.
             </li>
             <li>
+              <b>Do your homework</b>Going to a gig? Albums by everyone on the bill, in the weeks before.
+            </li>
+            <li>
               <b>Gigs</b>Your artists in your home city and two more, plus acclaimed acts coming to town.
             </li>
           </ul>

@@ -1,6 +1,8 @@
 import { getDb } from "@/db";
 import { runArchive } from "@/jobs/archive";
 import { runDiscover } from "@/jobs/discover";
+import { runFamily } from "@/jobs/family";
+import { runHomework } from "@/jobs/homework";
 import { runDaily, runExtra } from "@/jobs/weekly";
 import { logged } from "@/lib/job-log";
 
@@ -13,7 +15,9 @@ export async function GET(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
   // part=extra: release radar and reviews (MusicBrainz is slow, so it runs as its own job).
-  // part=discover: Last.fm similar artists and each reader's weekly "New to you" artist.
+  // part=discover: Last.fm similar artists and each reader's weekly "New to you" and "Family tree" artists.
+  // part=family: who the people in each followed artist also play with (MusicBrainz), for "Family tree".
+  // part=homework: albums by the acts on bills readers are going to soon.
   const part = new URL(request.url).searchParams.get("part");
   const db = getDb();
   const report =
@@ -23,6 +27,10 @@ export async function GET(request: Request) {
         ? await logged(db, "archive", () => runArchive(db))
         : part === "discover"
           ? await logged(db, "discover", () => runDiscover(db))
-          : await logged(db, "daily", () => runDaily(db));
+          : part === "family"
+            ? await logged(db, "family", () => runFamily(db))
+            : part === "homework"
+              ? await logged(db, "homework", () => runHomework(db))
+              : await logged(db, "daily", () => runDaily(db));
   return Response.json(report);
 }

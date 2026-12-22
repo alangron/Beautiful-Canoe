@@ -10,6 +10,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { FamilyLink, Relative } from "@/lib/family";
 
 /** A person who signed up. `token` is the secret in their issue URL. */
 export const readers = pgTable("readers", {
@@ -87,6 +88,40 @@ export const readerDiscoveries = pgTable(
   (t) => [primaryKey({ columns: [t.readerId, t.week] })],
 );
 
+/** Acts sharing a person with an artist (side projects, other bands, solo work), from MusicBrainz. Shared by every reader. */
+export const artistFamilies = pgTable("artist_families", {
+  artistKey: text("artist_key").primaryKey(),
+  /** Null when the artist couldn't be identified for certain. */
+  mbid: text("mbid"),
+  links: jsonb("links").$type<FamilyLink[]>().notNull().default([]),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+});
+
+/** The "Family tree" acts chosen for a reader each week. Kept, so nobody is recommended twice. */
+export const readerFamilyPicks = pgTable(
+  "reader_family_picks",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    /** The issue's Saturday, YYYY-MM-DD. */
+    week: text("week").notNull(),
+    artistKey: text("artist_key").notNull(),
+    /** Order in the issue, from 0. */
+    position: integer("position").notNull(),
+    artist: text("artist").notNull(),
+    mbid: text("mbid").notNull(),
+    /** The reader's own artist it is linked to, and the people they share. */
+    fromArtist: text("from_artist").notNull(),
+    people: jsonb("people").$type<Relative[]>().notNull(),
+    /** The acclaimed album to start with. */
+    album: jsonb("album")
+      .$type<{ title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null }>()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.week, t.artistKey] })],
+);
+
 /** Gigs a reader has said they're going to ("I'm going"), keyed by the gig id. */
 export const readerGigs = pgTable(
   "reader_gigs",
@@ -98,6 +133,36 @@ export const readerGigs = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.readerId, t.gigId] })],
+);
+
+/**
+ * Readers who let others read their edition. `shareId` is the secret in the read-only /edition/<shareId> link: it is
+ * never their token, which also opens their settings. No row = not shared. Deleting the row ends the link and every
+ * bookmark of it.
+ */
+export const readerShares = pgTable("reader_shares", {
+  readerId: uuid("reader_id")
+    .primaryKey()
+    .references(() => readers.id, { onDelete: "cascade" }),
+  shareId: text("share_id").notNull().unique(),
+  /** The name others see, chosen by the reader. */
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Other readers' shared editions a reader has bookmarked. */
+export const readerBookmarks = pgTable(
+  "reader_bookmarks",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    sharedReaderId: uuid("shared_reader_id")
+      .notNull()
+      .references(() => readerShares.readerId, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.sharedReaderId] }), index("reader_bookmarks_shared_idx").on(t.sharedReaderId)],
 );
 
 /** Shared album record: an artist's main albums and their critical acclaim, looked up once for everyone. */
@@ -132,6 +197,9 @@ export const artists = pgTable("artists", {
   /** Last.fm's similar artists, for "If you like X" gig picks and "New to you": keys and names with a 0–1 match. */
   similar: jsonb("similar").$type<{ key: string; name?: string; match: number }[]>().notNull().default([]),
   similarAt: timestamp("similar_at", { withTimezone: true }),
+  /** Albums to start with, most played on Last.fm first, for "Do your homework". Only looked up for acts on a bill a reader is going to. */
+  starters: jsonb("starters").$type<{ title: string; date: string | null }[]>().notNull().default([]),
+  startersAt: timestamp("starters_at", { withTimezone: true }),
 });
 
 /** An album or EP out recently or due soon (MusicBrainz release group), with its early reviews. */
@@ -182,6 +250,8 @@ export const gigs = pgTable(
   lat: doublePrecision("lat"),
   lon: doublePrecision("lon"),
   lineup: jsonb("lineup").$type<string[]>().notNull().default([]),
+  /** The event's own name, e.g. a festival's. */
+  eventName: text("event_name"),
   ticketUrl: text("ticket_url"),
   soldOut: boolean("sold_out").notNull().default(false),
   source: text("source").notNull(),

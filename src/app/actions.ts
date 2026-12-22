@@ -2,15 +2,17 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
+import { addBookmark, NAME_MAX, readerByToken, removeBookmark, shareIdFrom, startSharing, stopSharing } from "@/lib/bookmarks";
 import { cityByKey } from "@/lib/cities";
 import { confirmReader, rejectSignUp, saveSignUp, sendConfirmation } from "@/lib/confirm";
 import { emailConfigured, issueLinkEmail, sendEmail, siteUrl } from "@/lib/email";
+import { READER_COOKIE } from "@/lib/reader-cookie";
 import { userExists } from "@/lib/lastfm";
 
 const SignUp = z.object({
@@ -144,6 +146,8 @@ export async function deleteAccount(form: FormData) {
   const token = String(form.get("token") ?? "");
   if (!token || form.get("confirm") !== "yes") redirect(token ? `/settings/${token}` : "/");
   await getDb().delete(schema.readers).where(eq(schema.readers.token, token));
+  const jar = await cookies();
+  if (jar.get(READER_COOKIE)?.value === token) jar.delete(READER_COOKIE);
   redirect("/?deleted=1");
 }
 
@@ -166,4 +170,61 @@ export async function setGoing(form: FormData) {
   }
   // The issue page is the one we're on: render it afresh in place, keeping the scroll position.
   revalidatePath(`/issue/${token}`);
+}
+
+const Share = z.object({ token: z.string().min(1).max(100), name: z.string().trim().min(1).max(NAME_MAX) });
+
+/** Turns on a reader's read-only share link, or changes the name shown on it. */
+export async function shareEdition(form: FormData) {
+  const parsed = Share.safeParse(Object.fromEntries(form));
+  const token = String(form.get("token") ?? "");
+  const reader = await readerByToken(getDb(), token);
+  if (!reader) redirect("/");
+  if (!parsed.success) redirect(`/settings/${token}?share=name#share`);
+  await startSharing(getDb(), reader.id, parsed.data.name);
+  redirect(`/settings/${token}?share=on#share`);
+}
+
+/** Ends a reader's share link. It stops working, and drops out of everyone's bookmarks. */
+export async function unshareEdition(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  const reader = await readerByToken(getDb(), token);
+  if (!reader) redirect("/");
+  await stopSharing(getDb(), reader.id);
+  redirect(`/settings/${token}?share=off#share`);
+}
+
+/** Bookmark button on a shared edition. The reader is whoever this browser remembers, never an id from the form. */
+export async function toggleBookmark(form: FormData) {
+  const shareId = String(form.get("shareId") ?? "");
+  const token = (await cookies()).get(READER_COOKIE)?.value;
+  const db = getDb();
+  const reader = token ? await readerByToken(db, token) : null;
+  if (reader) {
+    if (form.get("on") === "1") await addBookmark(db, reader.id, shareId);
+    else await removeBookmark(db, reader.id, shareId);
+    revalidatePath(`/issue/${token}`);
+  }
+  revalidatePath(`/edition/${shareId}`);
+}
+
+/** Adds a bookmark from a pasted share link, on the reader's own issue. Works on a device that isn't remembered. */
+export async function addBookmarkByLink(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  const db = getDb();
+  const reader = await readerByToken(db, token);
+  if (!reader) redirect("/");
+  const shareId = shareIdFrom(String(form.get("link") ?? ""));
+  const result = shareId ? await addBookmark(db, reader.id, shareId) : "unknown";
+  redirect(`/issue/${token}?bookmark=${result}#bookmarks`);
+}
+
+/** Removes a bookmark from the list on the reader's own issue. */
+export async function dropBookmark(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  const db = getDb();
+  const reader = await readerByToken(db, token);
+  if (!reader) redirect("/");
+  await removeBookmark(db, reader.id, String(form.get("shareId") ?? ""));
+  redirect(`/issue/${token}?bookmark=removed#bookmarks`);
 }

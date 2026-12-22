@@ -1,7 +1,9 @@
 import { type City, cityByKey, matchCity } from "./cities";
+import type { Relative } from "./family";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { artistKey } from "./text";
 import { type AffiliateRule, ticketLink } from "./tickets";
+import { buildHomework, type Starter, type Homework } from "./homework";
 
 export type IssueReader = {
   homeCity: string;
@@ -22,6 +24,9 @@ export type IssueArtist = {
   gigsAt?: Date | null;
   /** Last.fm's similar artists (keys, 0–1 match), for "If you like X". */
   similar?: { key: string; name?: string; match: number }[];
+  /** Albums to start with, for "Do your homework". startersAt null = not looked up yet. */
+  starters?: Starter[];
+  startersAt?: Date | null;
 };
 export type IssueArticle = {
   url: string;
@@ -87,6 +92,21 @@ export type NewToYou = {
   because: string[];
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
 };
+/** "Family tree": an act the reader has never played, sharing people with one they do play. */
+export type FamilyTreePick = {
+  artist: string;
+  /** The reader's own artist it is linked to, and the people in common (see `connection` in family.ts). */
+  from: string;
+  people: Relative[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
+};
+/** A saved "Family tree" pick, as chosen by the discover job. */
+export type IssueFamilyPick = {
+  artist: string;
+  from: string;
+  people: Relative[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null };
+};
 /** A saved weekly pick, as chosen by the discover job. */
 export type IssueDiscovery = {
   artist: string;
@@ -105,6 +125,9 @@ export type IssueGig = {
   ticketUrl: string | null;
   soldOut: boolean;
   firstSeenAt: Date;
+  eventName?: string | null;
+  /** When the reader said they're going. */
+  markedAt?: Date | null;
 };
 
 export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number; recentPlays?: number; artistName?: string | null };
@@ -236,10 +259,14 @@ export type Issue = {
   likePicks: LikePick[];
   /** The week's new artist, or null when the discover job found none. */
   newToYou: NewToYou | null;
+  /** The week's side projects and related acts, best first. */
+  familyTree: FamilyTreePick[];
   /** All-time favourite albums barely played in the past 12 months. */
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
   yourTickets: GigRow[];
+  /** Albums to play before the gigs they're going to soon. */
+  homework: Homework[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
   /** building: a new reader's first issue is still being put together (never emailed, not every artist looked up yet). */
   progress: { checked: number; total: number; building: boolean };
@@ -255,8 +282,10 @@ export const GAP_MIN_TOP_PLAYS = 30;
 /** Loved, lately untouched: albums with at least REDISCOVER_MIN_PLAYS plays all time and at most REDISCOVER_MAX_RECENT in the past year. */
 export const REDISCOVER_MIN_PLAYS = 50;
 export const REDISCOVER_MAX_RECENT = 2;
-export const REDISCOVER_COUNT = 5;
-export const GAPS_PER_ISSUE = 5;
+export const REDISCOVER_COUNT = 3;
+/** The favourites REDISCOVER_COUNT are taken from in turn, so the section changes each week. */
+export const REDISCOVER_POOL = 15;
+export const GAPS_PER_ISSUE = 3;
 export const RADAR_DAYS = 365;
 export const OUT_NOW_DAYS = 14;
 export const WATCH_DAYS = 14;
@@ -282,7 +311,7 @@ export function coverKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(title.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "))}`;
 }
 
-/** Every album an issue shows with a listen link: out now, radar, gaps and picks. */
+/** Every album an issue shows with a listen link. */
 export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
   return [
     ...issue.outNow.map((r) => ({ artist: r.artist, title: r.title })),
@@ -290,7 +319,9 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.gaps.map((g) => ({ artist: g.artist, title: g.title })),
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
     ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
+    ...issue.homework.flatMap((w) => w.acts.map((a) => ({ artist: a.artist, title: a.album.title }))),
     ...(issue.newToYou ? [{ artist: issue.newToYou.artist, title: issue.newToYou.album.title }] : []),
+    ...issue.familyTree.map((p) => ({ artist: p.artist, title: p.album.title })),
     // "If you like" acts link their artist page (empty title).
     ...issue.likePicks.map((p) => ({ artist: p.artist, title: "" })),
   ];
@@ -308,6 +339,11 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
     likePicks: issue.likePicks.map((p) => ({ ...p, deezerUrl: covers.get(coverKey(p.artist, ""))?.deezerUrl ?? p.deezerUrl })),
+    familyTree: issue.familyTree.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
+    homework: issue.homework.map((w) => ({
+      ...w,
+      acts: w.acts.map((a) => ({ ...a, album: { ...a.album, ...albumLinks(covers, a.artist, a.album.title) } })),
+    })),
     newToYou: issue.newToYou && {
       ...issue.newToYou,
       album: { ...issue.newToYou.album, ...albumLinks(covers, issue.newToYou.artist, issue.newToYou.album.title) },
@@ -363,9 +399,14 @@ export function findGaps(opts: {
       ...albumLinks(opts.covers, artist, gap.a.title),
     });
   }
-  if (candidates.length <= GAPS_PER_ISSUE) return candidates;
-  const start = ((opts.number - 1) * GAPS_PER_ISSUE) % candidates.length;
-  return Array.from({ length: GAPS_PER_ISSUE }, (_, i) => candidates[(start + i) % candidates.length]);
+  return rotate(candidates, GAPS_PER_ISSUE, opts.number);
+}
+
+/** The next `count` items for this issue number, going round the list so each week's differ. */
+function rotate<T>(list: T[], count: number, number: number): T[] {
+  if (list.length <= count) return list;
+  const start = ((number - 1) * count) % list.length;
+  return Array.from({ length: count }, (_, i) => list[(start + i) % list.length]);
 }
 
 /** The Saturday that names the issue: the most recent Saturday on or before `d` (UTC). */
@@ -392,6 +433,8 @@ export function buildIssue(input: {
   goingGigs?: IssueGig[];
   /** This week's saved "New to you" pick. */
   discovery?: IssueDiscovery | null;
+  /** This week's saved "Family tree" picks, in order. */
+  familyPicks?: IssueFamilyPick[];
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -612,15 +655,26 @@ export function buildIssue(input: {
       going: true,
     }));
 
-  const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, input.covers);
+  const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, number, input.covers);
 
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
   const d = input.discovery;
   return {
     likePicks,
     newToYou: d ? { ...d, album: { ...d.album, ...albumLinks(input.covers, d.artist, d.album.title) } } : null,
+    familyTree: (input.familyPicks ?? []).map((p) => ({ ...p, album: { ...p.album, ...albumLinks(input.covers, p.artist, p.album.title) } })),
     rediscover,
     yourTickets,
+    homework: buildHomework({
+      goingGigs: input.goingGigs ?? [],
+      artists: new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a])),
+      weight,
+      readerAlbums: input.readerAlbums ?? [],
+      albums: input.albums ?? [],
+      hideKids: reader.hideKids,
+      covers: input.covers,
+      now,
+    }),
     outNow,
     radar,
     watch,
@@ -656,12 +710,13 @@ export function buildIssue(input: {
 
 /**
  * Loved, lately untouched: the reader's most-played albums of all time that they've barely played
- * in the past 12 months. Empty until a 12-month import has happened (no recent plays recorded at all).
+ * in the past 12 months, a few each issue in turn. Empty until a 12-month import has happened (no recent plays recorded at all).
  */
 export function findRediscover(
   readerAlbums: IssueReaderAlbum[],
   hideKids: boolean,
   artists: Map<string, IssueArtist>,
+  number: number,
   covers?: Covers,
 ): Rediscover[] {
   if (!readerAlbums.some((r) => (r.recentPlays ?? 0) > 0)) return [];
@@ -676,7 +731,7 @@ export function findRediscover(
     if (hideKids && isKidsOrXmas(name, a?.tags ?? [])) continue;
     seenArtist.add(r.artistKey);
     out.push({ artist: name, title: r.title, plays: r.plays, recentPlays: r.recentPlays ?? 0, ...albumLinks(covers, name, r.title) });
-    if (out.length >= REDISCOVER_COUNT) break;
+    if (out.length >= REDISCOVER_POOL) break;
   }
-  return out;
+  return rotate(out, REDISCOVER_COUNT, number);
 }

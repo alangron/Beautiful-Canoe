@@ -1,6 +1,6 @@
 {
-  "id": "423d17d7-2872-4772-8f04-1186a4ce5793",
-  "prevId": "a077e1ad-c089-4f2b-8b14-4a3b268daa9a",
+  "id": "4f8669a6-f6c1-4579-99bc-45394780fbad",
+  "prevId": "1c561077-87b9-49e0-b208-80dc78456744",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -166,6 +166,44 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.artist_families": {
+      "name": "artist_families",
+      "schema": "",
+      "columns": {
+        "artist_key": {
+          "name": "artist_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "mbid": {
+          "name": "mbid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "links": {
+          "name": "links",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.artists": {
       "name": "artists",
       "schema": "",
@@ -228,6 +266,19 @@
         },
         "similar_at": {
           "name": "similar_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "starters": {
+          "name": "starters",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "starters_at": {
+          "name": "starters_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -375,6 +426,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "event_name": {
+          "name": "event_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "ticket_url": {
           "name": "ticket_url",
@@ -603,6 +660,89 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.reader_bookmarks": {
+      "name": "reader_bookmarks",
+      "schema": "",
+      "columns": {
+        "reader_id": {
+          "name": "reader_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "shared_reader_id": {
+          "name": "shared_reader_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "reader_bookmarks_shared_idx": {
+          "name": "reader_bookmarks_shared_idx",
+          "columns": [
+            {
+              "expression": "shared_reader_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reader_bookmarks_reader_id_readers_id_fk": {
+          "name": "reader_bookmarks_reader_id_readers_id_fk",
+          "tableFrom": "reader_bookmarks",
+          "tableTo": "readers",
+          "columnsFrom": [
+            "reader_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "reader_bookmarks_shared_reader_id_reader_shares_reader_id_fk": {
+          "name": "reader_bookmarks_shared_reader_id_reader_shares_reader_id_fk",
+          "tableFrom": "reader_bookmarks",
+          "tableTo": "reader_shares",
+          "columnsFrom": [
+            "shared_reader_id"
+          ],
+          "columnsTo": [
+            "reader_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "reader_bookmarks_reader_id_shared_reader_id_pk": {
+          "name": "reader_bookmarks_reader_id_shared_reader_id_pk",
+          "columns": [
+            "reader_id",
+            "shared_reader_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.reader_discoveries": {
       "name": "reader_discoveries",
       "schema": "",
@@ -680,6 +820,96 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.reader_family_picks": {
+      "name": "reader_family_picks",
+      "schema": "",
+      "columns": {
+        "reader_id": {
+          "name": "reader_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "week": {
+          "name": "week",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artist_key": {
+          "name": "artist_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artist": {
+          "name": "artist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mbid": {
+          "name": "mbid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_artist": {
+          "name": "from_artist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "people": {
+          "name": "people",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "album": {
+          "name": "album",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reader_family_picks_reader_id_readers_id_fk": {
+          "name": "reader_family_picks_reader_id_readers_id_fk",
+          "tableFrom": "reader_family_picks",
+          "tableTo": "readers",
+          "columnsFrom": [
+            "reader_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "reader_family_picks_reader_id_week_artist_key_pk": {
+          "name": "reader_family_picks_reader_id_week_artist_key_pk",
+          "columns": [
+            "reader_id",
+            "week",
+            "artist_key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.reader_gigs": {
       "name": "reader_gigs",
       "schema": "",
@@ -730,6 +960,66 @@
         }
       },
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.reader_shares": {
+      "name": "reader_shares",
+      "schema": "",
+      "columns": {
+        "reader_id": {
+          "name": "reader_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "share_id": {
+          "name": "share_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reader_shares_reader_id_readers_id_fk": {
+          "name": "reader_shares_reader_id_readers_id_fk",
+          "tableFrom": "reader_shares",
+          "tableTo": "readers",
+          "columnsFrom": [
+            "reader_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "reader_shares_share_id_unique": {
+          "name": "reader_shares_share_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "share_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

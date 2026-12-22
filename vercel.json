@@ -1,12 +1,20 @@
 {
   "crons": [
     {
+      "path": "/api/cron?part=family",
+      "schedule": "7 2 * * *"
+    },
+    {
       "path": "/api/cron?part=archive",
       "schedule": "7 3 * * *"
     },
     {
       "path": "/api/cron",
       "schedule": "17 4 * * *"
+    },
+    {
+      "path": "/api/cron?part=homework",
+      "schedule": "57 4 * * *"
     },
     {
       "path": "/api/cron?part=extra",
