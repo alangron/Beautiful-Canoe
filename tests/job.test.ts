@@ -138,7 +138,7 @@ describe("daily job and issue", () => {
       ["Armand Hammer", "Shrines", 0, "Haram", 50],
     ]);
     expect(issue.gaps[0].scores[0].url).toBe("https://pitchfork.com/3D Country");
-    expect(issue.gaps[0].deezerUrl).toBe("https://www.deezer.com/search/Geese%203D%20Country/album");
+    expect(issue.gaps[0].deezerUrl).toBe("https://www.deezer.com/search/Geese%203D%20Country");
   });
 
   it("reports a new reader's issue as being built until their artists are looked up", async () => {
@@ -242,6 +242,27 @@ describe("daily job and issue", () => {
     expect(issue.outNow.map((r) => [r.title, r.scores[0]?.text])).toEqual([["New One", "8/10"]]);
     expect(issue.watch.map((h) => h.source)).toEqual(["KEXP"]);
     expect(issue.sections.flatMap((s) => s.items.map((h) => h.source))).not.toContain("KEXP");
+  });
+
+  it("drops releases by another act with the same name", async () => {
+    await addReader();
+    const asked: string[] = [];
+    const twoGeese: Sources = {
+      ...fake,
+      releases: async (name) =>
+        name === "Geese"
+          ? [
+              { id: "rg1", artistKey: "geese", title: "Ours", type: "Album", date: "2027-01-16", artistIds: ["mb-ours"] },
+              { id: "rg2", artistKey: "geese", title: "Namesake", type: "Album", date: "2027-01-20", artistIds: ["mb-other"] },
+            ]
+          : [],
+      albumIsBy: async (mbid, title) => (asked.push(`${mbid} ${title}`), mbid === "mb-ours" && title === "Getting Killed"),
+    };
+    await runDaily(db, twoGeese, NOW);
+    await runExtra(db, twoGeese, NOW);
+    expect(asked).toContain("mb-ours Getting Killed"); // checked against the album the reader plays most
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.radar.map((r) => r.title)).toEqual(["Ours"]);
   });
 
   it("finds covers and real Deezer links for the albums an issue shows", async () => {

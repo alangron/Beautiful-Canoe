@@ -297,11 +297,11 @@ export const LIKE_MIN_MATCH = 0.25;
 export const LIKE_PER_ISSUE = 6;
 
 export function deezerSearch(artist: string, album: string): string {
-  return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`)}/album`;
+  return `https://www.deezer.com/search/${encodeURIComponent(`${artist} ${album}`.trim())}`;
 }
 
 export function spotifySearch(artist: string, album: string): string {
-  return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${album}`)}/albums`;
+  return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${album}`.trim())}`;
 }
 
 /** Album cover and real Deezer page found by the nightly job, keyed by coverKey(artist, title). */
@@ -631,8 +631,8 @@ export function buildIssue(input: {
         soldOut: g.soldOut,
         gigId: g.id,
         going: goingIds.has(g.id),
-        deezerUrl: `https://www.deezer.com/search/${encodeURIComponent(a.name)}/artist`,
-        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(a.name)}/artists`,
+        deezerUrl: `https://www.deezer.com/search/${encodeURIComponent(a.name)}`,
+        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(a.name)}`,
       });
     }
     likePicks.sort((a, b) => a.date.localeCompare(b.date));

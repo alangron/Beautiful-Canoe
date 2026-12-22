@@ -483,6 +483,8 @@ export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewCh
 export const EXTRA_BUDGET_MS = 240_000;
 /** When Deezer misses started falling back to the artist's page; older misses are looked up again. */
 const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-22T12:00:00Z");
+/** Releases found before this were matched on name alone, so they are looked up again. */
+const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
@@ -516,18 +518,69 @@ export async function runExtra(
   const from = iso(now.getTime() - 30 * DAY);
   const to = iso(now.getTime() + 370 * DAY);
 
+  /**
+   * Several acts can share a name (GENA the duo and a Bulgarian beatmaker called Gena), and MusicBrainz is
+   * searched by name. When releases turn up, keep only those by an act that MusicBrainz also credits with one
+   * of the albums our readers actually play by this artist. With no played album to check against, keep them.
+   */
+  const sameAct = async (key: string, list: FoundRelease[]): Promise<{ list: FoundRelease[]; verified: boolean }> => {
+    const ids = [...new Set(list.flatMap((r) => r.artistIds ?? []))];
+    if (!ids.length || !src.albumIsBy) return { list, verified: false };
+    const played = await db
+      .select({ title: readerAlbums.title, plays: sql<number>`sum(${readerAlbums.plays})` })
+      .from(readerAlbums)
+      .where(eq(readerAlbums.artistKey, key))
+      .groupBy(readerAlbums.title)
+      .orderBy(sql`sum(${readerAlbums.plays}) desc`)
+      .limit(3);
+    if (!played.length) return { list, verified: false };
+    const confirmed = new Set<string>();
+    for (const id of ids.slice(0, 4)) {
+      for (const p of played) {
+        if (await src.albumIsBy(id, p.title)) {
+          confirmed.add(id);
+          break;
+        }
+      }
+    }
+    return { list: list.filter((r) => (r.artistIds ?? []).some((id) => confirmed.has(id))), verified: true };
+  };
+
   const due = await db
     .select({ key: artists.key, name: artists.name })
     .from(artists)
-    .where(and(inArray(artists.key, followed), or(isNull(artists.releasesAt), lt(artists.releasesAt, new Date(now.getTime() - 6 * DAY)))))
+    .where(
+      and(
+        inArray(artists.key, followed),
+        or(
+          isNull(artists.releasesAt),
+          lt(artists.releasesAt, new Date(now.getTime() - 6 * DAY)),
+          // Recheck finds made before same-name acts were told apart.
+          lt(artists.releasesAt, SAME_NAME_CHECK_FROM),
+        ),
+      ),
+    )
     .orderBy(sql`${artists.releasesAt} asc nulls first`)
     .limit(limits.releaseArtists);
   let streak = 0;
   for (const a of due) {
     if (timeUp("releases")) break;
     try {
-      const found = await src.releases(a.name, from, to);
-      for (const r of found) {
+      const found = await sameAct(a.key, await src.releases(a.name, from, to));
+      // Forget earlier finds that turned out to be another act with the same name.
+      if (found.verified) {
+        const keep = found.list.map((r) => r.id);
+        await db
+          .delete(releases)
+          .where(
+            and(
+              eq(releases.artistKey, a.key),
+              sql`${releases.date} between ${from} and ${to}`,
+              ...(keep.length ? [sql`${releases.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})`] : []),
+            ),
+          );
+      }
+      for (const r of found.list) {
         await db
           .insert(releases)
           .values({ ...r, artistKey: a.key })
