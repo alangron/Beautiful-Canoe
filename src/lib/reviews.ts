@@ -20,7 +20,8 @@ export const REVIEW_SOURCES: ReviewSource[] = [
   { id: "loudandquiet", name: "Loud and Quiet", url: "https://www.loudandquiet.com/category/reviews/feed/", archive: true },
   { id: "popmatters", name: "PopMatters", url: "https://www.popmatters.com/category/music-reviews/feed", archive: true },
   { id: "uncut", name: "Uncut", url: "https://www.uncut.co.uk/reviews/album/feed/", archive: true },
-  { id: "bpm", name: "Beats Per Minute", url: "https://beatsperminute.com/category/reviews/feed/", archive: true },
+  // Beats Per Minute (beatsperminute.com) left Dec 2026: the site was rebuilt as a listener-ratings app with no review feed.
+  // Its reviews already in the archive stay.
   { id: "giittv", name: "God Is In The TV", url: "https://www.godisinthetvzine.co.uk/category/reviews/albums/feed/", archive: true },
 ];
 
