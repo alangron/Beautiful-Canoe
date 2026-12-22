@@ -1,5 +1,6 @@
+import { connection } from "./family";
 import type { Issue } from "./issue";
-import { listOf } from "./text";
+import { escapeRegExp, listOf } from "./text";
 
 /** Text with bold ({b}) and italic ({i}) parts, drawn the same way on the web page and in the email. */
 export type RecText = (string | { b: string } | { i: string })[];
@@ -53,6 +54,30 @@ function newToYou({ newToYou: n }: Issue): RecDraft {
     items: n
       ? [{ ...n.album, artist: n.artist, when: n.album.year?.toString(), why: ["Because you play ", { b: listOf(n.because) }, ". You've never played them: start with this album."] }]
       : [],
+  };
+}
+
+/** The sentence with every mention of these names in bold. */
+function boldNames(sentence: string, names: string[]): RecText {
+  const any = [...new Set(names)].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|");
+  // Splitting on a captured group puts the names at the odd positions.
+  return sentence
+    .split(new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, "u"))
+    .map((t, i) => (i % 2 ? { b: t } : t))
+    .filter((t) => t !== "");
+}
+
+function familyTree(issue: Issue): RecDraft {
+  return {
+    id: "family-tree",
+    title: "Family tree",
+    intro: "Side projects, other bands and solo work by the people in bands you play. You've never played these.",
+    items: issue.familyTree.map((p) => ({
+      ...p.album,
+      artist: p.artist,
+      when: p.album.year?.toString(),
+      why: boldNames(connection(p.from, p.artist, p.people), [p.from, ...p.people.map((x) => x.name)]),
+    })),
   };
 }
 
@@ -116,7 +141,7 @@ function ifYouLike(issue: Issue): RecDraft {
 }
 
 /** Every subsection, in the order they appear. To add one, write a builder and put it in this list. */
-const BUILDERS: ((issue: Issue) => RecDraft)[] = [newToYou, gaps, rediscover, hometownPicks, ifYouLike];
+const BUILDERS: ((issue: Issue) => RecDraft)[] = [newToYou, familyTree, gaps, rediscover, hometownPicks, ifYouLike];
 
 /** The Recommendations section: each subsection that has something to show this week. */
 export function recommendations(issue: Issue): RecGroup[] {

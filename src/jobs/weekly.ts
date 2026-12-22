@@ -69,7 +69,7 @@ export type Sources = {
   /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
   artistInfo?: (name: string, user: string) => Promise<ArtistInfo | null>;
   /** Acts sharing a person with an artist, found through albums readers play, for "Family tree". Optional (MusicBrainz). */
-  family?: (name: string, albums: string[]) => Promise<{ mbid: string; links: FamilyLink[] } | null>;
+  family?: (name: string, albums: string[], until: number) => Promise<{ mbid: string; links: FamilyLink[] } | null>;
   /** Whether an album is by exactly this MusicBrainz artist, for "Family tree". Optional (MusicBrainz). */
   albumIsBy?: (mbid: string, title: string) => Promise<boolean>;
 };
@@ -119,7 +119,7 @@ export const liveSources: Sources = {
     await sleep(1500);
     return artistReleases(name, from, to);
   },
-  family: (name, albums) => artistFamily(name, albums),
+  family: (name, albums, until) => artistFamily(name, albums, fetch, undefined, until),
   albumIsBy: async (mbid, title) => {
     await sleep(1100);
     return albumIsBy(mbid, title);

@@ -15,12 +15,12 @@ type MbReleaseGroup = {
 const UA = "BeautifulCanoe/0.2 ( https://beautifulcanoe.app )";
 
 /** One MusicBrainz API request. Null when the reply isn't readable; throws when MusicBrainz refuses. */
-async function mbGet<T>(path: string, params: Record<string, string>, f: typeof fetch): Promise<T | null> {
+async function mbGet<T>(path: string, params: Record<string, string>, f: typeof fetch, retries = 3): Promise<T | null> {
   const url = `https://musicbrainz.org/ws/2/${path}?${new URLSearchParams({ fmt: "json", ...params })}`;
   const headers = { "User-Agent": UA, Accept: "application/json" };
   let res = await f(url, { headers });
   // 503 means "slow down": MusicBrainz limits by IP, and serverless hosts share IPs. Back off and retry.
-  for (let attempt = 0; res.status === 503 && attempt < 3; attempt++) {
+  for (let attempt = 0; res.status === 503 && attempt < retries; attempt++) {
     const wait = Number(res.headers.get("retry-after")) * 1000 || 2000 * 2 ** attempt;
     await new Promise((r) => setTimeout(r, Math.min(wait, 10000)));
     res = await f(url, { headers });
@@ -133,23 +133,32 @@ export function familyLinks(act: MbArtist, people: MbArtist[]): FamilyLink[] {
   return [...found.values()];
 }
 
+/** An artist takes several requests and one refusal loses them all, so family lookups are more patient. */
+const FAMILY_RETRIES = 6;
 const pause = () => new Promise<void>((r) => setTimeout(r, 1100));
 const quoted = (s: string) => `"${s.replace(/["\\]/g, " ").trim()}"`;
+
+export class OutOfTime extends Error {}
 
 /**
  * Side projects, other bands and solo work of the people behind an artist. Names are often shared, so the artist
  * is found through an album readers play by them; with no such album in MusicBrainz it returns null.
- * One request to find the artist, one to read it and one per member, about a second apart.
+ * One request to find the artist, one to read it and one per member, about a second apart. Gives up with an OutOfTime error once `until` (ms) has passed.
  */
-export async function artistFamily(name: string, albums: string[], f: typeof fetch = fetch, wait: () => Promise<void> = pause): Promise<{ mbid: string; links: FamilyLink[] } | null> {
+export async function artistFamily(name: string, albums: string[], f: typeof fetch = fetch, wait: () => Promise<void> = pause, until = Infinity): Promise<{ mbid: string; links: FamilyLink[] } | null> {
   const key = artistKey(name);
   let mbid: string | undefined;
-  for (const title of albums) {
+  const turn = async () => {
+    if (Date.now() >= until) throw new OutOfTime();
     await wait();
+  };
+  for (const title of albums) {
+    await turn();
     const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>(
       "release-group",
       { query: `releasegroup:${quoted(title)} AND artist:${quoted(name)}`, limit: "10" },
       f,
+      FAMILY_RETRIES,
     );
     const ids = (body?.["release-groups"] ?? [])
       .filter((g) => artistKey(g.title ?? "") === artistKey(title))
@@ -164,8 +173,8 @@ export async function artistFamily(name: string, albums: string[], f: typeof fet
   }
   if (!mbid) return null;
   const read = async (id: string) => {
-    await wait();
-    return mbGet<MbArtist>(`artist/${id}`, { inc: "artist-rels" }, f);
+    await turn();
+    return mbGet<MbArtist>(`artist/${id}`, { inc: "artist-rels" }, f, FAMILY_RETRIES);
   };
   const act = await read(mbid);
   if (!act) throw new Error("MusicBrainz sent an unreadable reply");
@@ -179,6 +188,6 @@ export async function artistFamily(name: string, albums: string[], f: typeof fet
 
 /** Whether MusicBrainz credits an album of this title to exactly this artist. */
 export async function albumIsBy(mbid: string, title: string, f: typeof fetch = fetch): Promise<boolean> {
-  const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>("release-group", { query: `arid:${mbid} AND releasegroup:${quoted(title)}`, limit: "25" }, f);
+  const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>("release-group", { query: `arid:${mbid} AND releasegroup:${quoted(title)}`, limit: "25" }, f, FAMILY_RETRIES);
   return (body?.["release-groups"] ?? []).some((g) => artistKey(g.title ?? "") === artistKey(title));
 }

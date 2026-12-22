@@ -1,12 +1,13 @@
 import { desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
+import { OutOfTime } from "@/lib/musicbrainz";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
 const { readerArtists, readerAlbums, artistFamilies, artists } = schema;
 const DAY = 86_400_000;
 
-/** The job may run for 300 s (route maxDuration). One artist can take 20 s, so stop starting new ones well before. */
-export const FAMILY_BUDGET_MS = 240_000;
+/** The job may run for 300 s (route maxDuration); an artist not finished by then is left for the next night. */
+export const FAMILY_BUDGET_MS = 270_000;
 /** Band memberships rarely change, so each artist is looked up again after this many days. */
 const REFRESH_DAYS = 180;
 /** Albums tried when working out which artist of that name readers play. */
@@ -14,7 +15,7 @@ const ALBUMS_TRIED = 3;
 
 /**
  * The family job, run nightly: who else the people in each followed artist make music with, from MusicBrainz.
- * The most-played artists go first, about 20 a night at one request a second, and results are kept for months.
+ * The most-played artists go first, a dozen or so a night as MusicBrainz is slow, and results are kept for months.
  * The discover job picks each reader's "Family tree" acts from them.
  */
 export async function runFamily(db: AnyDb, src: Sources = liveSources, now = new Date(), budgetMs = FAMILY_BUDGET_MS) {
@@ -42,7 +43,7 @@ export async function runFamily(db: AnyDb, src: Sources = liveSources, now = new
         .orderBy(desc(sql`sum(${readerAlbums.plays})`))
         .limit(ALBUMS_TRIED);
       const titles = played.map((p) => p.title.replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim()).filter(Boolean);
-      const found = titles.length ? await src.family(a.name, [...new Set(titles)]) : null;
+      const found = titles.length ? await src.family(a.name, [...new Set(titles)], started + budgetMs) : null;
       const row = { mbid: found?.mbid ?? null, links: found?.links ?? [], checkedAt: now };
       await db.insert(artistFamilies).values({ artistKey: a.key, ...row }).onConflictDoUpdate({ target: artistFamilies.artistKey, set: row });
       report.checked++;
@@ -51,6 +52,7 @@ export async function runFamily(db: AnyDb, src: Sources = liveSources, now = new
       if (!found) report.unidentified++;
       streak = 0;
     } catch (e) {
+      if (e instanceof OutOfTime) break;
       report.errors.push(`family ${a.name}: ${(e as Error).message}`);
       // MusicBrainz is refusing us: stop for tonight rather than hammer it.
       if (++streak >= 3) {

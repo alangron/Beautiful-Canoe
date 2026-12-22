@@ -7,8 +7,9 @@ import { runDiscover } from "@/jobs/discover";
 import { runFamily } from "@/jobs/family";
 import type { AnyDb, Sources } from "@/jobs/weekly";
 import { chooseFamily, connection, type FamilyLink, type Part, rankFamily, type Relative } from "@/lib/family";
-import type { IssueAlbum } from "@/lib/issue";
+import type { Issue, IssueAlbum } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
+import { recommendations } from "@/lib/recommendations";
 import { artistFamily, familyLinks, partsOf } from "@/lib/musicbrainz";
 
 const member = (over: Partial<Part> = {}): Part => ({ as: "member", ...over });
@@ -160,5 +161,17 @@ describe("family jobs", () => {
     const next = new Date(NOW.getTime() + 7 * 86_400_000);
     expect(await runDiscover(db, src, next)).toMatchObject({ picked: 0, family: 0, errors: [] });
     expect((await loadIssue(db, "tok", next))!.familyTree).toEqual([]);
+  });
+});
+
+it("shows the connection in Recommendations, with the names in bold", () => {
+  const issue = {
+    familyTree: [{ artist: "Mutoid Man", from: "Converge", people: [person("Ben Koller", member({ instruments: ["drums"] }))], album: { ...album("Mutoid Man"), deezerUrl: "d", spotifyUrl: "s" } }],
+    newToYou: null, gaps: [], rediscover: [], picks: [], likePicks: [], cities: [],
+  } as unknown as Issue;
+  const group = recommendations(issue).find((g) => g.id === "family-tree")!;
+  expect(group.items[0]).toMatchObject({
+    artist: "Mutoid Man", when: "2020", title: "Debut",
+    why: [{ b: "Ben Koller" }, " (drums) has been a member of both ", { b: "Converge" }, " and Mutoid Man."],
   });
 });
