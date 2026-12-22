@@ -118,3 +118,4 @@ tr.mine td:first-child { box-shadow: inset 4px 0 0 var(--red); padding-left: 10p
 .recgroup { scroll-margin-top: 12px; }
 .recgroup + .recgroup { margin-top: 34px; }
 .recgroup .intro { margin-top: 0; }
+.recgroup .list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 28px; }
