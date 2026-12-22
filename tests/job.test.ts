@@ -4,7 +4,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { sendWeeklyEmails, setWeeklyEmail } from "@/jobs/email";
-import { type AnyDb, importReaderArtists, runDaily, runExtra, type Sources } from "@/jobs/weekly";
+import { type AnyDb, importReaderArtists, runDaily, runExtra, DEFAULT_EXTRA_LIMITS, type Sources } from "@/jobs/weekly";
 import type { OutgoingEmail } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
@@ -263,6 +263,19 @@ describe("daily job and issue", () => {
     asked.length = 0;
     await runExtra(db, withCovers, new Date(NOW.getTime() + 86400000));
     expect(asked).not.toContain("Geese – Next One"); // found once, not asked again
+  });
+
+  it("stops the extra job cleanly when it runs out of time, leaving the rest for tomorrow", async () => {
+    await addReader();
+    let asked = 0;
+    const slow: Sources = { ...fake, releases: async () => (asked++, []) };
+    await runDaily(db, slow, NOW);
+    const extra = await runExtra(db, slow, NOW, DEFAULT_EXTRA_LIMITS, 0);
+    expect(asked).toBe(0);
+    expect(extra.errors).toEqual(["stopped at releases: out of time, the rest carries over to tomorrow"]);
+    const next = await runExtra(db, slow, new Date(NOW.getTime() + 86400000));
+    expect(asked).toBeGreaterThan(0);
+    expect(next.errors).toEqual([]);
   });
 
   it("picks acts with an acclaimed album playing the home city, followed or not", async () => {
