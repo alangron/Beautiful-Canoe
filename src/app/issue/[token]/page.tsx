@@ -7,7 +7,7 @@ import { setGoing } from "@/app/actions";
 import type { GigRow, Headline, ReleaseRow } from "@/lib/issue";
 import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
-import { listOf } from "@/lib/text";
+import { type RecItem, type RecText, recommendations } from "@/lib/recommendations";
 import { AutoRefresh } from "./auto-refresh";
 
 export const metadata: Metadata = { title: "Your issue · Beautiful Canoe", robots: { index: false } };
@@ -153,6 +153,46 @@ function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
   );
 }
 
+function RichText({ text }: { text: RecText }) {
+  return text.map((t, i) => (typeof t === "string" ? t : "b" in t ? <b key={i}>{t.b}</b> : <i key={i}>{t.i}</i>));
+}
+
+/** One album in any Recommendations subsection. */
+function RecommendationItem({ r, token }: { r: RecItem; token: string }) {
+  return (
+    <li className="gap">
+      <Pic src={r.cover} alt={`${r.title} cover`} className="cover-art" />
+      <div className="who">
+        {r.artist}
+        {r.when && <time>{r.when}</time>}
+      </div>
+      <span className="hl">{r.title}</span>
+      {r.why.length > 0 && (
+        <div className="plays">
+          <RichText text={r.why} />
+        </div>
+      )}
+      <AcclaimedBy scores={r.scores ?? []} wikiUrl={r.wikiUrl ?? null} />
+      <span className="listen">
+        <a className="dz" href={r.deezerUrl}>Listen on Deezer ↗</a>
+        <a className="dz" href={r.spotifyUrl}>Listen on Spotify ↗</a>
+      </span>
+      {r.gig && (
+        <>
+          {" "}
+          {r.gig.link && (
+            <a className="dz" href={r.gig.link} rel="noopener sponsored">
+              Tickets ↗
+            </a>
+          )}
+          {r.gig.soldOut && <span className="so">SOLD OUT</span>}
+          <GoingButton token={token} gigId={r.gig.id} going={r.gig.going} />
+        </>
+      )}
+    </li>
+  );
+}
+
 function GigTable({ rows, empty, token }: { rows: GigRow[]; empty: string; token: string }) {
   if (!rows.length) return <p className="off">{empty}</p>;
   return (
@@ -217,6 +257,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
   const building = issue.progress.building;
   const filling = !building && checked < total;
   const sections = issue.sections;
+  const recs = recommendations(issue);
   const sectionId = (key: string) => `s-${key.replace(/[^a-z0-9]+/gi, "-")}`;
   const kofi = process.env.KOFI_URL;
   const cost = Number(process.env.MONTHLY_COST_GBP ?? 0);
@@ -241,9 +282,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
           </a>
         ))}
         {issue.outNow.length > 0 && <a href="#out-now">Out now</a>}
-        {issue.gaps.length > 0 && <a href="#gaps">Gaps</a>}
-        {issue.newToYou && <a href="#new-to-you">New to you</a>}
-        {issue.rediscover.length > 0 && <a href="#rediscover">Rediscover</a>}
+        {recs.length > 0 && <a href="#recommendations">Recommendations</a>}
         {issue.radar.length > 0 && <a href="#radar">Radar</a>}
         {issue.watch.length > 0 && <a href="#watch">Watch</a>}
         <a href="#gigs">Gigs</a>
@@ -316,6 +355,11 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                   </li>
                 ))}
               </ul>
+              {issue.homework.length > 0 && (
+                <p className="hint">
+                  <a href="#homework">Albums to play before you go ↓</a>
+                </p>
+              )}
             </aside>
           )}
         </div>
@@ -353,86 +397,37 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         </section>
       )}
 
-      {issue.gaps.length > 0 && (
-        <section className={`band${sections.length % 2 === 0 ? " alt" : ""}`} id="gaps">
+      {recs.length > 0 && (
+        <section className="band alt" id="recommendations">
           <div className="wrap">
-            <h2>Gaps in your collection</h2>
-            <p className="src intro">Well-reviewed albums by artists you play a lot, that you&apos;ve barely played.</p>
-            <ul className="list">
-              {issue.gaps.map((g) => (
-                <li key={`${g.artist}-${g.title}`} className="gap">
-                  <Pic src={g.cover} alt={`${g.title} cover`} className="cover-art" />
-                  <div className="who">
-                    {g.artist}
-                    {g.year && <time>{g.year}</time>}
-                  </div>
-                  <span className="hl">{g.title}</span>
-                  <div className="plays">
-                    <b>
-                      {g.plays} {g.plays === 1 ? "play" : "plays"}
-                    </b>{" "}
-                    · you&apos;ve played <i>{g.favourite.title}</i> {g.favourite.plays} times
-                  </div>
-                  <AcclaimedBy scores={g.scores} wikiUrl={null} />
-                  <span className="listen">
-                    <a className="dz" href={g.deezerUrl}>Listen on Deezer ↗</a>
-                    <a className="dz" href={g.spotifyUrl}>Listen on Spotify ↗</a>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
-
-      {issue.newToYou && (
-        <section className="band" id="new-to-you">
-          <div className="wrap">
-            <h2>New to you</h2>
-            <p className="src intro">One artist a week you&apos;ve never played, chosen from the ones you do.</p>
-            <ul className="list">
-              <li className="gap">
-                <Pic src={issue.newToYou.album.cover} alt={`${issue.newToYou.album.title} cover`} className="cover-art" />
-                <div className="who">
-                  {issue.newToYou.artist}
-                  {issue.newToYou.album.year && <time>{issue.newToYou.album.year}</time>}
-                </div>
-                <span className="hl">{issue.newToYou.album.title}</span>
-                <div className="plays">
-                  Because you play <b>{listOf(issue.newToYou.because)}</b>. You&apos;ve never played them: start with this album.
-                </div>
-                <AcclaimedBy scores={issue.newToYou.album.scores} wikiUrl={issue.newToYou.album.wikiUrl} />
-                <span className="listen">
-                  <a className="dz" href={issue.newToYou.album.deezerUrl}>Listen on Deezer ↗</a>
-                  <a className="dz" href={issue.newToYou.album.spotifyUrl}>Listen on Spotify ↗</a>
-                </span>
-              </li>
-            </ul>
-          </div>
-        </section>
-      )}
-
-      {issue.rediscover.length > 0 && (
-        <section className="band alt" id="rediscover">
-          <div className="wrap">
-            <h2>Loved, lately untouched</h2>
-            <p className="src intro">Albums high in your all-time plays that you&apos;ve barely played in the past year.</p>
-            <ul className="list">
-              {issue.rediscover.map((r) => (
-                <li key={`${r.artist}-${r.title}`} className="gap">
-                  <Pic src={r.cover} alt={`${r.title} cover`} className="cover-art" />
-                  <div className="who">{r.artist}</div>
-                  <span className="hl">{r.title}</span>
-                  <div className="plays">
-                    <b>{r.plays} plays</b> all time · {r.recentPlays} in the past 12 months
-                  </div>
-                  <span className="listen">
-                    <a className="dz" href={r.deezerUrl}>Listen on Deezer ↗</a>
-                    <a className="dz" href={r.spotifyUrl}>Listen on Spotify ↗</a>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <h2>Recommendations</h2>
+            {recs.map((g) => (
+              <div key={g.id} id={g.id} className="recgroup">
+                <h3 className="sub">{g.title}</h3>
+                <p className="src intro">{g.intro}</p>
+                {g.items.length > 0 && <ul className="list">
+                  {g.items.map((r) => (
+                    <RecommendationItem key={`${r.artist}-${r.title}`} r={r} token={token} />
+                  ))}
+                </ul>}
+                {g.notes.map((n) => (
+                  <details key={n.summary} className="artists">
+                    <summary>{n.summary}</summary>
+                    <p className="off">{n.text}</p>
+                  </details>
+                ))}
+                {g.more.length > 0 && (
+                  <details className="artists">
+                    <summary>{g.more.length} more</summary>
+                    <ul className="list">
+                      {g.more.map((r) => (
+                        <RecommendationItem key={`${r.artist}-${r.title}`} r={r} token={token} />
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -473,83 +468,6 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
           <h3 className="sub">Coming up (next 12 months)</h3>
           <GigTable token={token} rows={issue.comingUp} empty="No gigs found yet for your artists in your cities." />
           <p className="key">{issue.cities.map((c) => c.name).join(", ")} only.</p>
-          {issue.picks.length > 0 && (
-            <>
-              <h3 className="sub">{issue.cities[0]?.name} picks: acclaimed artists, playing soon</h3>
-              <p className="src intro">
-                Artists playing {issue.cities[0]?.name} in the next six months who have a critically acclaimed album.
-              </p>
-              <ul className="list">
-                {issue.picks.map((p) => (
-                  <li key={`${p.artist}-${p.date}`} className="gap">
-                    <Pic src={p.album.cover} alt={`${p.album.title} cover`} className="cover-art" />
-                    <div className="who">
-                      {p.artist}
-                      <time>
-                        {fmtGigDate(p.date)} · {p.venue}
-                      </time>
-                    </div>
-                    <span className="hl">
-                      {p.album.title}
-                      {p.album.year && <small className="muted"> ({p.album.year})</small>}
-                    </span>
-                    <div className="plays">
-                      {p.albumPlays > 0
-                        ? `You've played this album ${p.albumPlays} ${p.albumPlays === 1 ? "time" : "times"}`
-                        : p.follows
-                          ? "You haven't played this album yet"
-                          : "New to you"}
-                    </div>
-                    <AcclaimedBy scores={p.album.scores} wikiUrl={p.album.wikiUrl} />
-                    <span className="listen">
-                      <a className="dz" href={p.album.deezerUrl}>Listen on Deezer ↗</a>
-                      <a className="dz" href={p.album.spotifyUrl}>Listen on Spotify ↗</a>
-                    </span>{" "}
-                    {p.link ? (
-                      <a className="dz" href={p.link} rel="noopener sponsored">
-                        Tickets ↗
-                      </a>
-                    ) : null}
-                    {p.soldOut && <span className="so">SOLD OUT</span>}
-                    <GoingButton token={token} gigId={p.gigId} going={p.going} />
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {issue.likePicks.length > 0 && (
-            <>
-              <h3 className="sub">If you like…</h3>
-              <p className="src intro">
-                Acts playing in {issue.cities[0]?.name} in the next six months that are similar to artists you love.
-              </p>
-              <ul className="list">
-                {issue.likePicks.map((p) => (
-                  <li key={`${p.artist}-${p.date}`} className="gap">
-                    <div className="who">
-                      {p.artist}
-                      <time>
-                        {fmtGigDate(p.date)} · {p.venue}
-                      </time>
-                    </div>
-                    <span className="hl">If you like {p.because}</span>
-                    <div className="plays">Recommended because you play a lot of {p.because}.</div>
-                    <span className="listen">
-                      <a className="dz" href={p.deezerUrl}>Listen on Deezer ↗</a>
-                      <a className="dz" href={p.spotifyUrl}>Listen on Spotify ↗</a>
-                    </span>{" "}
-                    {p.link ? (
-                      <a className="dz" href={p.link} rel="noopener sponsored">
-                        Tickets ↗
-                      </a>
-                    ) : null}
-                    {p.soldOut && <span className="so">SOLD OUT</span>}
-                    <GoingButton token={token} gigId={p.gigId} going={p.going} />
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
         </div>
       </section>
 

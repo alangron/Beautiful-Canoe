@@ -293,8 +293,10 @@ export function homeworkReason(a: HomeworkAct): string {
 }
 
 /** What to call the acts on the bill without an album shown, or null when there are none. */
-export function homeworkOthers(h: Homework): { label: string } | null {
-  if (!h.others.length) return null;
-  if (h.festival) return { label: h.acts.length ? "The rest of the line-up" : "The line-up. We're choosing your albums, so check back tomorrow" };
-  return { label: h.pending ? "Also playing, albums to follow tomorrow" : "Also playing, no album found" };
+export function homeworkOthers(h: Homework): string | null {
+  const n = h.others.length;
+  if (!n) return null;
+  if (h.acts.length && h.festival) return `the rest of the line-up (${n} ${n === 1 ? "act" : "acts"})`;
+  if (h.pending) return "albums on their way, check back tomorrow";
+  return h.acts.length ? "also playing, no album found" : "no albums found for this line-up";
 }

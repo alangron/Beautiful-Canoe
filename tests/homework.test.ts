@@ -9,7 +9,9 @@ import { deezerStarters } from "@/lib/deezer";
 import type { FoundGig } from "@/lib/gigs/types";
 import { billedEvents, buildHomework, FESTIVAL_PICKS } from "@/lib/homework";
 import type { IssueAlbum, IssueArtist, IssueGig } from "@/lib/issue";
+import { renderIssueEmail } from "@/lib/issue-email";
 import { loadIssue } from "@/lib/load-issue";
+import { recommendations } from "@/lib/recommendations";
 import { artistKey } from "@/lib/text";
 
 const SAT = new Date("2027-02-06T07:00:00Z"); // a Saturday
@@ -223,6 +225,14 @@ describe("homework job", () => {
       ["Geese", "Fine", "https://www.deezer.com/album/1", "https://c/1.jpg", 0],
       ["Opener", "Good", "https://www.deezer.com/album/1", "https://c/1.jpg", 1],
     ]);
+    const mail = renderIssueEmail(issue, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u" });
+    expect(mail.html).toContain("Do your homework");
+    expect(mail.html).toContain("Geese: albums on their way, check back tomorrow"); // Broken's lookup failed
+    expect(recommendations(issue)[0]).toMatchObject({
+      id: "homework",
+      items: [{ artist: "Geese", when: "Sat, 20 Feb 2027 · Leadmill" }, { artist: "Opener", when: "Geese · Sat, 20 Feb 2027", title: "Good (2024)" }],
+      notes: [{ text: "Broken" }],
+    });
     // Next day only the one that failed is tried again.
     asked = [];
     await runHomework(db, src, new Date(SAT.getTime() + DAY));
