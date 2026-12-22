@@ -128,6 +128,9 @@ export const artists = pgTable("artists", {
   /** Last.fm's similar artists, for "If you like X" gig picks and "New to you": keys and names with a 0–1 match. */
   similar: jsonb("similar").$type<{ key: string; name?: string; match: number }[]>().notNull().default([]),
   similarAt: timestamp("similar_at", { withTimezone: true }),
+  /** Albums to start with, most played on Last.fm first, for "Do your homework". Only looked up for acts on a bill a reader is going to. */
+  starters: jsonb("starters").$type<{ title: string; date: string | null }[]>().notNull().default([]),
+  startersAt: timestamp("starters_at", { withTimezone: true }),
 });
 
 /** An album or EP out recently or due soon (MusicBrainz release group), with its early reviews. */
@@ -178,6 +181,8 @@ export const gigs = pgTable(
   lat: doublePrecision("lat"),
   lon: doublePrecision("lon"),
   lineup: jsonb("lineup").$type<string[]>().notNull().default([]),
+  /** The event's own name, e.g. a festival's. */
+  eventName: text("event_name"),
   ticketUrl: text("ticket_url"),
   soldOut: boolean("sold_out").notNull().default(false),
   source: text("source").notNull(),

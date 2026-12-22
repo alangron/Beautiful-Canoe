@@ -40,3 +40,54 @@ export async function deezerArtist(artist: string, f: typeof fetch = fetch): Pro
   const hit = hits.filter((h) => artistKey(h.name ?? "") === a).sort((x, y) => (y.nb_fan ?? 0) - (x.nb_fan ?? 0))[0];
   return hit?.link ?? null;
 }
+
+/** An album by an act on a bill, with its release date, cover and Deezer page. */
+export type DeezerStarter = { title: string; date: string | null } & DeezerAlbum;
+
+type Release = { title?: string; record_type?: string; release_date?: string; link?: string; cover_medium?: string };
+const REISSUE = /[([][^)\]]*(deluxe|edition|remaster|expanded|anniversary|bonus|version|instrumental|remix)[^)\]]*[)\]]|\s-\s(deluxe|remaster)/i;
+const MAX_STARTERS = 6;
+
+/**
+ * An act's own albums (EPs if they have no albums), most played on Last.fm first, for "Do your homework".
+ * Small acts often share a name, so a Deezer artist only counts when one of their releases is also in
+ * `popular`, Last.fm's titles for the act. The newest album is always kept, however little it's been played so far.
+ */
+export async function deezerStarters(artist: string, popular: string[], f: typeof fetch = fetch): Promise<DeezerStarter[]> {
+  const get = async (path: string) => {
+    const res = await f(`https://api.deezer.com/${path}`);
+    if (!res.ok) throw new Error(`Deezer ${res.status}`);
+    const body = await res.json().catch(() => null);
+    if (body?.error) throw new Error(`Deezer ${body.error.message ?? "error"}`);
+    return Array.isArray(body?.data) ? body.data : [];
+  };
+  const a = artistKey(artist);
+  const rank = new Map<string, number>();
+  popular.forEach((t, i) => core(t) && !rank.has(core(t)) && rank.set(core(t), i));
+  const named: { id: number; name?: string; nb_fan?: number }[] = (await get(`search/artist?limit=10&q=${encodeURIComponent(artist)}`))
+    .filter((h: { name?: string }) => artistKey(h.name ?? "") === a)
+    .sort((x: { nb_fan?: number }, y: { nb_fan?: number }) => (y.nb_fan ?? 0) - (x.nb_fan ?? 0));
+  for (const hit of named.slice(0, 3)) {
+    const releases: Release[] = await get(`artist/${hit.id}/albums?limit=300`);
+    if (!releases.some((r) => rank.has(core(r.title ?? "")))) continue;
+    const albums = releases.filter((r) => r.record_type === "album");
+    const byTitle = new Map<string, DeezerStarter>();
+    for (const r of albums.length ? albums : releases.filter((x) => x.record_type === "ep")) {
+      const key = core(r.title ?? "");
+      if (!key) continue;
+      const date = r.release_date && !r.release_date.startsWith("0000") ? r.release_date : null;
+      const cur = byTitle.get(key);
+      // Editions of one album: the plain title, and the earliest date, so a reissue doesn't look like a new album.
+      const plain = !cur || (REISSUE.test(cur.title) && !REISSUE.test(r.title!));
+      const first = cur?.date && (!date || cur.date < date) ? cur.date : date;
+      if (plain) byTitle.set(key, { title: r.title!, date: first, coverUrl: r.cover_medium ?? null, deezerUrl: r.link ?? null });
+      else cur.date = first;
+    }
+    const newest = [...byTitle.values()].filter((s) => !REISSUE.test(s.title)).sort((x, y) => (y.date ?? "").localeCompare(x.date ?? ""))[0];
+    const ranked = [...byTitle.values()].filter((s) => rank.has(core(s.title))).sort((x, y) => rank.get(core(x.title))! - rank.get(core(y.title))!);
+    const out = ranked.slice(0, MAX_STARTERS);
+    if (newest && !out.includes(newest)) out.push(newest);
+    return out.map((s) => ({ ...s, title: s.title.replace(REISSUE, "").trim() || s.title }));
+  }
+  return [];
+}

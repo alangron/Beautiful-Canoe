@@ -9,6 +9,10 @@
       "schedule": "17 4 * * *"
     },
     {
+      "path": "/api/cron?part=homework",
+      "schedule": "57 4 * * *"
+    },
+    {
       "path": "/api/cron?part=extra",
       "schedule": "37 5 * * *"
     },

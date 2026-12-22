@@ -112,6 +112,7 @@ async function checkIssue(token: string) {
       likePicks: issue.likePicks.length,
       rediscover: issue.rediscover.length,
       yourTickets: issue.yourTickets.length,
+      homework: issue.homework.map((w) => ({ festival: w.festival, acts: w.acts.length, others: w.others.length, pending: w.pending })),
       gaps: issue.gaps.length,
       gigs: { justAnnounced: issue.justAnnounced.length, comingUp: issue.comingUp.length },
     });
