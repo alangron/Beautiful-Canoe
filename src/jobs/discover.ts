@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
 import { chooseFamily, rankFamily } from "@/lib/family";
@@ -95,7 +95,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
   const waiting = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
-    .where(sql`${readers.id} not in ${hasPick}`);
+    .where(and(isNotNull(readers.confirmedAt), sql`${readers.id} not in ${hasPick}`));
   for (const r of waiting) {
     if (spent(1)) {
       report.errors.push("stopped at new to you: out of time, the rest carries over to tomorrow");
@@ -152,7 +152,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
   const noFamily = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
-    .where(sql`${readers.id} not in ${hasFamily}`);
+    .where(and(isNotNull(readers.confirmedAt), sql`${readers.id} not in ${hasFamily}`));
   for (const r of noFamily) {
     if (spent(1)) {
       report.errors.push("stopped at family tree: out of time, the rest carries over to tomorrow");

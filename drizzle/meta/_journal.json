@@ -99,6 +99,13 @@
       "when": 1797967505420,
       "tag": "0013_share_bookmarks",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797967845368,
+      "tag": "0014_confirm_email",
+      "breakpoints": true
     }
   ]
 }

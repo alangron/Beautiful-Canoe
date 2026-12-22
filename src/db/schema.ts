@@ -27,6 +27,10 @@ export const readers = pgTable("readers", {
   /** Gets the issue by email every Saturday. Off after unsubscribing. */
   weeklyEmail: boolean("weekly_email").notNull().default(true),
   lastEmailedAt: timestamp("last_emailed_at", { withTimezone: true }),
+  /** When they pressed Confirm in the confirmation email. Until then nothing else is sent and no job does work for them. */
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  /** Confirmation emails sent so far, capped so the form can't be used to pester someone. */
+  confirmEmails: integer("confirm_emails").notNull().default(0),
 });
 
 /** A reader's merged Last.fm top artists, with a weight (higher = listens more). */

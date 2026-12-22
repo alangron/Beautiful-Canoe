@@ -206,7 +206,7 @@ describe("homework job", () => {
     asked = [];
     db = drizzle(new PGlite(), { schema }) as unknown as AnyDb;
     await migrate(db as never, { migrationsFolder: "./drizzle" });
-    const [r] = await db.insert(schema.readers).values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2027-01-01T00:00:00Z") }).returning();
+    const [r] = await db.insert(schema.readers).values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2027-01-01T00:00:00Z"), confirmedAt: new Date("2027-01-01T00:00:00Z") }).returning();
     await db.insert(schema.artists).values({ key: "geese", name: "Geese" });
     await db.insert(schema.readerArtists).values({ readerId: r.id, artistKey: "geese", weight: 1 });
     for (const [date, lineup] of [["2027-02-20", ["Opener", "Broken"]], ["2027-09-01", ["Too Far Off"]]] as const) {

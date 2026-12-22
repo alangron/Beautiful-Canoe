@@ -7,6 +7,8 @@ const ERRORS: Record<string, string> = {
   invalid: "Please check the form: a valid email, a Last.fm username and a home city are needed.",
   lastfm: "We couldn't find that Last.fm user. Check the spelling, and that your profile is public.",
   exists: "That email already has an issue.",
+  "confirm-limit": "We've already sent that address three confirmation emails. Open the latest one (check spam), or try again in a week.",
+  "confirm-failed": "We couldn't send your confirmation email just now. Please try again in a few minutes.",
 };
 
 async function ErrorNote({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
@@ -57,7 +59,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
               moved on from fade out.
             </li>
             <li>
-              <b>Every Saturday, by email</b>Your first issue arrives the morning after you sign up.
+              <b>Every Saturday, by email</b>Your first issue arrives the morning after you confirm your email.
             </li>
           </ul>
           <ul className="features minor">

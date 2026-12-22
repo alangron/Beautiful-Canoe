@@ -29,6 +29,7 @@ export default function PrivacyPage() {
             <li>The gigs you mark &quot;I&apos;m going&quot;, and the shared editions you bookmark.</li>
             <li>If you turn on sharing, your share link and the name you chose for it.</li>
             <li>When we last emailed you, so you get one issue a week.</li>
+            <li>When you confirmed your email address. Sign-ups nobody confirms are deleted after a week.</li>
           </ul>
           <p>
             We don&apos;t use trackers or analytics, and we never see your Last.fm or Spotify password. We set one cookie,

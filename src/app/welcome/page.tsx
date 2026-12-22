@@ -22,8 +22,7 @@ export default function Welcome() {
           </p>
           <ul className="features">
             <li>
-              <b>Check your inbox</b>We&apos;ve sent a welcome email. If it isn&apos;t there, look in spam and mark it
-              as not spam, so your issues get through.
+              <b>Email confirmed</b>If our email landed in spam, mark it as not spam so your issues get through.
             </li>
             <li>
               <b>Tomorrow morning</b>Your first issue: headlines about your artists, new albums and their reviews, gigs

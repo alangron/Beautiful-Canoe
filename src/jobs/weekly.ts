@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
@@ -7,6 +7,7 @@ import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
 import { type DeezerAlbum, deezerAlbum, type DeezerStarter, deezerStarters } from "@/lib/deezer";
 import { coverKey, shownAlbums } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
+import { deleteUnconfirmed } from "@/lib/confirm";
 import { artistKey } from "@/lib/text";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
@@ -217,10 +218,12 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
         },
       });
 
+  await deleteUnconfirmed(db, now);
+
   const stale = await db
     .select({ id: readers.id, user: readers.lastfmUser })
     .from(readers)
-    .where(or(isNull(readers.artistsImportedAt), lt(readers.artistsImportedAt, weekAgo)))
+    .where(and(isNotNull(readers.confirmedAt), or(isNull(readers.artistsImportedAt), lt(readers.artistsImportedAt, weekAgo))))
     .orderBy(asc(readers.artistsImportedAt))
     .limit(limits.readers);
   for (const r of stale) {
@@ -333,7 +336,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
 
   // City-wide sources (Skiddle): one search per reader city, matched to every followed artist.
   if (src.cityGigs) {
-    const cityRows = await db.select({ a: readers.homeCity, b: readers.city2, c: readers.city3 }).from(readers);
+    const cityRows = await db.select({ a: readers.homeCity, b: readers.city2, c: readers.city3 }).from(readers).where(isNotNull(readers.confirmedAt));
     const cityKeys = [...new Set(cityRows.flatMap((r) => [r.a, r.b, r.c]).filter((k): k is string => !!k))];
     const homeCities = new Set(cityRows.map((r) => r.a));
     const picksUntil = new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10);
@@ -579,7 +582,7 @@ export async function runExtra(
   // Covers and real Deezer pages for the albums readers' issues show. Misses are retried after a month.
   if (src.cover && !timeUp("covers")) {
     const wanted = new Map<string, { artist: string; title: string }>();
-    for (const r of await db.select({ token: readers.token }).from(readers)) {
+    for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
       const issue = await loadIssue(db, r.token, now);
       if (issue) for (const a of shownAlbums(issue)) wanted.set(coverKey(a.artist, a.title), a);
     }

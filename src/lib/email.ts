@@ -36,35 +36,36 @@ export function siteUrl(fallbackHost?: string | null): string {
   return (env || (fallbackHost ? `https://${fallbackHost}` : "http://localhost:3000")).replace(/\/$/, "");
 }
 
-export function issueLinkEmail(link: string, welcome: boolean) {
-  const subject = welcome ? "Your Beautiful Canoe issue is on its way" : "Your Beautiful Canoe link";
-  const intro = welcome
-    ? "Thanks for signing up. Your first issue is being built now and should be complete by tomorrow morning."
-    : "Here's the link to your Beautiful Canoe issue, as requested.";
-  const text = `${intro}\n\nYour issue: ${link}\n\nIt's private to you, so keep this email or bookmark the page. A new issue appears every Saturday.\n\nIf you didn't ask for this, you can ignore it.`;
-  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;max-width:520px">
+/** The masthead and wrapper every short email shares. */
+function letter(body: string): string {
+  return `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;max-width:520px">
 <p style="font-family:Impact,'Anton',sans-serif;font-size:28px;letter-spacing:1px;margin:0 0 16px">BEAUTIFUL<span style="color:#d51007">/</span>CANOE</p>
-<p>${intro}</p>
-<p><a href="${link}" style="display:inline-block;background:#d51007;color:#fff;padding:10px 18px;text-decoration:none;font-family:Arial,sans-serif;font-weight:bold">Open your issue</a></p>
-<p style="color:#555;font-size:14px">It's private to you, so keep this email or bookmark the page. A new issue appears every Saturday.<br>If you didn't ask for this, you can ignore it.</p>
+${body}
 </div>`;
-  return { subject, html, text };
 }
 
-/** Sent straight after sign-up: no issue yet, just what happens next. */
-export function welcomeEmail() {
+const button = (link: string, label: string) =>
+  `<p><a href="${link}" style="display:inline-block;background:#d51007;color:#fff;padding:10px 18px;text-decoration:none;font-family:Arial,sans-serif;font-weight:bold">${label}</a></p>`;
+
+export function issueLinkEmail(link: string) {
+  const intro = "Here's the link to your Beautiful Canoe issue, as requested.";
+  const text = `${intro}\n\nYour issue: ${link}\n\nIt's private to you, so keep this email or bookmark the page. A new issue appears every Saturday.\n\nIf you didn't ask for this, you can ignore it.`;
+  const html = letter(`<p>${intro}</p>
+${button(link, "Open your issue")}
+<p style="color:#555;font-size:14px">It's private to you, so keep this email or bookmark the page. A new issue appears every Saturday.<br>If you didn't ask for this, you can ignore it.</p>`);
+  return { subject: "Your Beautiful Canoe link", html, text };
+}
+
+/** The only email sent before a reader confirms. Says nothing the person signing up typed in, so it can't carry a message. */
+export function confirmEmail(link: string) {
   const from = process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
-  const lines = [
-    "Thanks for signing up to Beautiful Canoe.",
-    "Tonight we read the news, releases, sessions and gig listings for the artists you listen to. Your first issue lands in your inbox tomorrow morning, then a fresh edition every Saturday morning.",
-    from ? `To make sure it doesn't end up in spam, add ${from} to your contacts.` : "",
-  ].filter(Boolean);
-  const subject = "Welcome to Beautiful Canoe";
-  const text = `${lines.join("\n\n")}\n\nIf you didn't sign up, you can ignore this email.`;
-  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;max-width:520px">
-<p style="font-family:Impact,'Anton',sans-serif;font-size:28px;letter-spacing:1px;margin:0 0 16px">BEAUTIFUL<span style="color:#d51007">/</span>CANOE</p>
-${lines.map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("\n")}
-<p style="color:#555;font-size:14px">If you didn't sign up, you can ignore this email.</p>
-</div>`;
-  return { subject, html, text };
+  const intro = "Someone, hopefully you, asked for a Beautiful Canoe music magazine at this address. Confirm it's you and we'll start on your first issue.";
+  const next = `Your first issue lands the morning after you confirm, then a fresh edition every Saturday.${from ? ` To keep it out of spam, add ${from} to your contacts.` : ""}`;
+  const ignore = "If this wasn't you, ignore this email. You won't get any issues, and we delete the address within about a week.";
+  const text = `${intro}\n\nConfirm your email: ${link}\n\n${next}\n\n${ignore}`;
+  const html = letter(`<p>${intro}</p>
+${button(link, "Confirm my email")}
+<p>${next.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>
+<p style="color:#555;font-size:14px">${ignore}</p>`);
+  return { subject: "Confirm your email for Beautiful Canoe", html, text };
 }

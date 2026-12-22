@@ -1,6 +1,5 @@
 "use server";
 
-import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
@@ -11,8 +10,9 @@ import { getDb, schema } from "@/db";
 import { importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
 import { addBookmark, NAME_MAX, readerByToken, removeBookmark, shareIdFrom, startSharing, stopSharing } from "@/lib/bookmarks";
 import { cityByKey } from "@/lib/cities";
+import { confirmReader, rejectSignUp, saveSignUp, sendConfirmation } from "@/lib/confirm";
+import { emailConfigured, issueLinkEmail, sendEmail, siteUrl } from "@/lib/email";
 import { READER_COOKIE } from "@/lib/reader-cookie";
-import { issueLinkEmail, sendEmail, siteUrl, welcomeEmail } from "@/lib/email";
 import { userExists } from "@/lib/lastfm";
 
 const SignUp = z.object({
@@ -39,46 +39,68 @@ export async function signUp(form: FormData) {
   if (!(await userExists(d.lastfmUser).catch(() => false))) fail("lastfm");
 
   const db = getDb();
-  const email = d.email.toLowerCase();
-  const [existing] = await db.select({ id: schema.readers.id }).from(schema.readers).where(eq(schema.readers.email, email));
-  if (existing) fail("exists");
+  const saved = await saveSignUp(db, {
+    email: d.email.toLowerCase(),
+    lastfmUser: d.lastfmUser,
+    homeCity: d.homeCity,
+    city2: extra[0] ?? null,
+    city3: extra[1] ?? null,
+    hideKids: d.hideKids === "on",
+  });
+  if (!saved) fail("exists");
 
-  const token = randomBytes(18).toString("base64url");
-  const [reader] = await db
-    .insert(schema.readers)
-    .values({
-      email,
-      lastfmUser: d.lastfmUser,
-      homeCity: d.homeCity,
-      city2: extra[0] ?? null,
-      city3: extra[1] ?? null,
-      hideKids: d.hideKids === "on",
-      token,
-    })
-    .returning({ id: schema.readers.id });
+  // With no email set up (local development) there is nothing to confirm with, so let them straight in.
+  if (!emailConfigured()) {
+    await startReader(saved.token);
+    redirect("/welcome");
+  }
+  const result = await sendConfirmation(db, saved.token, siteUrl((await headers()).get("host")));
+  if (result !== "sent") fail(result === "limit" ? "confirm-limit" : "confirm-failed");
+  redirect("/check-email");
+}
 
-  await importReaderArtists(db, liveSources, reader.id, d.lastfmUser);
+/** Confirms a reader, imports their artists and starts gathering their first issue. */
+async function startReader(token: string) {
+  const db = getDb();
+  const reader = await confirmReader(db, token);
+  if (!reader) return;
+  // If Last.fm is down now, the nightly job imports them instead.
+  await importReaderArtists(db, liveSources, reader.id, reader.lastfmUser).catch((e) => console.error("first import failed", e));
   after(async () => {
-    const mail = welcomeEmail();
-    await sendEmail(email, mail.subject, mail.html, mail.text).catch((e) => console.error("welcome email failed", e));
     // Fill in tags, headlines and gigs for the new artists after the response is sent.
     await runDaily(db).catch((e) => console.error("signup job failed", e));
   });
+}
+
+/** The button on the page the confirmation email links to. A button, because mail scanners open links by themselves. */
+export async function confirmSignUp(form: FormData) {
+  const token = String(form.get("token") ?? "");
+  const [reader] = await getDb().select({ id: schema.readers.id }).from(schema.readers).where(eq(schema.readers.token, token));
+  if (!reader) redirect(`/confirm/${encodeURIComponent(token || "expired")}`);
+  await startReader(token);
   redirect("/welcome");
 }
 
-/** Emails a reader their issue link. Always gives the same answer, whether or not the email is signed up. */
+/** "This wasn't me" on the confirmation page. */
+export async function rejectConfirmation(form: FormData) {
+  await rejectSignUp(getDb(), String(form.get("token") ?? ""));
+  redirect("/?deleted=1");
+}
+
+/** Emails a reader their issue link, or their confirmation link if they haven't confirmed. Always gives the same answer, whether or not the email is signed up. */
 export async function resendLink(form: FormData) {
   const parsed = z.email().max(200).safeParse(form.get("email"));
   if (!parsed.success) redirect("/?error=invalid");
   const email = parsed.data.toLowerCase();
   const [reader] = await getDb()
-    .select({ token: schema.readers.token })
+    .select({ token: schema.readers.token, confirmedAt: schema.readers.confirmedAt })
     .from(schema.readers)
     .where(eq(schema.readers.email, email));
-  if (reader) {
-    const link = `${siteUrl((await headers()).get("host"))}/issue/${reader.token}`;
-    const mail = issueLinkEmail(link, false);
+  const site = siteUrl((await headers()).get("host"));
+  if (reader && !reader.confirmedAt) {
+    await sendConfirmation(getDb(), reader.token, site);
+  } else if (reader) {
+    const mail = issueLinkEmail(`${site}/issue/${reader.token}`);
     await sendEmail(email, mail.subject, mail.html, mail.text).catch((e) => console.error("link email failed", e));
   }
   redirect("/?sent=1");

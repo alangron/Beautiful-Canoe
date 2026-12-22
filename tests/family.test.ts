@@ -144,7 +144,7 @@ describe("family jobs", () => {
     asked = [];
     db = drizzle(new PGlite(), { schema }) as unknown as AnyDb;
     await migrate(db as never, { migrationsFolder: "./drizzle" });
-    const [r] = await db.insert(schema.readers).values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2026-11-28T09:00:00Z") }).returning();
+    const [r] = await db.insert(schema.readers).values({ email: "a@example.com", lastfmUser: "someone", homeCity: "sheffield", token: "tok", createdAt: new Date("2026-11-28T09:00:00Z"), confirmedAt: new Date("2026-11-28T09:00:00Z") }).returning();
     await db.insert(schema.artists).values([{ key: "geese", name: "Geese" }, { key: "converge", name: "Converge" }]);
     await db.insert(schema.readerArtists).values([{ readerId: r.id, artistKey: "geese", weight: 1 }, { readerId: r.id, artistKey: "converge", weight: 2 }]);
     await db.insert(schema.readerAlbums).values([
