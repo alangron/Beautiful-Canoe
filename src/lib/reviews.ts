@@ -16,13 +16,11 @@ export const REVIEW_SOURCES: ReviewSource[] = [
   { id: "stereogum-aotw", name: "Stereogum", url: "https://stereogum.com/category/reviews/album-of-the-week/feed/", pick: "Album of the Week", archive: true },
   { id: "quietus", name: "The Quietus", url: "https://thequietus.com/feed/", mixed: true, archive: true },
   { id: "clash", name: "Clash", url: "https://www.clashmusic.com/reviews/feed/", archive: true },
-  { id: "treble", name: "Treble", url: "https://www.treblezine.com/category/reviews/feed/", archive: true },
   { id: "loudandquiet", name: "Loud and Quiet", url: "https://www.loudandquiet.com/category/reviews/feed/", archive: true },
   { id: "popmatters", name: "PopMatters", url: "https://www.popmatters.com/category/music-reviews/feed", archive: true },
-  { id: "uncut", name: "Uncut", url: "https://www.uncut.co.uk/reviews/album/feed/", archive: true },
   // Beats Per Minute (beatsperminute.com) left Dec 2026: the site was rebuilt as a listener-ratings app with no review feed.
   // Its reviews already in the archive stay.
-  { id: "giittv", name: "God Is In The TV", url: "https://www.godisinthetvzine.co.uk/category/reviews/albums/feed/", archive: true },
+  // Treble, Uncut and God Is In The TV left Dec 2026: they refuse requests from our server (403). Saved reviews stay.
 ];
 
 /** Years of archive to backfill. */
