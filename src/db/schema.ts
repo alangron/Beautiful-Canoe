@@ -131,6 +131,36 @@ export const readerGigs = pgTable(
   (t) => [primaryKey({ columns: [t.readerId, t.gigId] })],
 );
 
+/**
+ * Readers who let others read their edition. `shareId` is the secret in the read-only /edition/<shareId> link: it is
+ * never their token, which also opens their settings. No row = not shared. Deleting the row ends the link and every
+ * bookmark of it.
+ */
+export const readerShares = pgTable("reader_shares", {
+  readerId: uuid("reader_id")
+    .primaryKey()
+    .references(() => readers.id, { onDelete: "cascade" }),
+  shareId: text("share_id").notNull().unique(),
+  /** The name others see, chosen by the reader. */
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Other readers' shared editions a reader has bookmarked. */
+export const readerBookmarks = pgTable(
+  "reader_bookmarks",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    sharedReaderId: uuid("shared_reader_id")
+      .notNull()
+      .references(() => readerShares.readerId, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.sharedReaderId] }), index("reader_bookmarks_shared_idx").on(t.sharedReaderId)],
+);
+
 /** Shared album record: an artist's main albums and their critical acclaim, looked up once for everyone. */
 export const albums = pgTable(
   "albums",

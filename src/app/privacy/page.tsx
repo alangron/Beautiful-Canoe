@@ -26,11 +26,20 @@ export default function PrivacyPage() {
               decide what goes in your issue.
             </li>
             <li>The new artists we recommended to you each week, so you never get the same one twice.</li>
+            <li>The gigs you mark &quot;I&apos;m going&quot;, and the shared editions you bookmark.</li>
+            <li>If you turn on sharing, your share link and the name you chose for it.</li>
             <li>When we last emailed you, so you get one issue a week.</li>
           </ul>
           <p>
-            We don&apos;t use cookies, trackers or analytics, and we never see your Last.fm or Spotify password. Your
-            issue link is private to you: anyone with the link can read your issue, so don&apos;t share it.
+            We don&apos;t use trackers or analytics, and we never see your Last.fm or Spotify password. We set one cookie,
+            when you open your own issue. It remembers which edition is yours, so that you can bookmark other people&apos;s,
+            and it is used for nothing else.
+          </p>
+          <p>
+            Your issue link is private to you: anyone with it can read your issue and change your settings, so don&apos;t
+            share it. To let a friend read your edition, create a share link in your settings. It is off until you turn it
+            on, and you can turn it off at any time. It shows your artists, some play counts and gigs in your cities, but
+            never your email, your Last.fm username or the gigs you&apos;re going to.
           </p>
 
           <h2>Who handles it</h2>
