@@ -1,5 +1,6 @@
 import { getDb } from "@/db";
 import { runArchive } from "@/jobs/archive";
+import { runDiscover } from "@/jobs/discover";
 import { runDaily, runExtra } from "@/jobs/weekly";
 import { logged } from "@/lib/job-log";
 
@@ -12,6 +13,7 @@ export async function GET(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
   // part=extra: release radar and reviews (MusicBrainz is slow, so it runs as its own job).
+  // part=discover: Last.fm similar artists and each reader's weekly "New to you" artist.
   const part = new URL(request.url).searchParams.get("part");
   const db = getDb();
   const report =
@@ -19,6 +21,8 @@ export async function GET(request: Request) {
       ? await logged(db, "extra", () => runExtra(db))
       : part === "archive"
         ? await logged(db, "archive", () => runArchive(db))
-        : await logged(db, "daily", () => runDaily(db));
+        : part === "discover"
+          ? await logged(db, "discover", () => runDiscover(db))
+          : await logged(db, "daily", () => runDaily(db));
   return Response.json(report);
 }

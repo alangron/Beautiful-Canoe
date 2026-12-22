@@ -21,7 +21,7 @@ export type IssueArtist = {
   tagsAt?: Date | null;
   gigsAt?: Date | null;
   /** Last.fm's similar artists (keys, 0–1 match), for "If you like X". */
-  similar?: { key: string; match: number }[];
+  similar?: { key: string; name?: string; match: number }[];
 };
 export type IssueArticle = {
   url: string;
@@ -79,6 +79,19 @@ export type LikePick = {
   going: boolean;
   deezerUrl: string;
   spotifyUrl: string;
+};
+/** "New to you": this week's artist the reader has never played, with an acclaimed album to start with. */
+export type NewToYou = {
+  artist: string;
+  /** Up to three of the reader's own artists that led to this one, strongest first. */
+  because: string[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
+};
+/** A saved weekly pick, as chosen by the discover job. */
+export type IssueDiscovery = {
+  artist: string;
+  because: string[];
+  album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null };
 };
 export type IssueGig = {
   id: string;
@@ -144,6 +157,10 @@ export function notAnAlbum(title: string): boolean {
 /** 1 when an outlet made the album a pick (Best New Music, Album of the Week, a classic). */
 const editorsPick = (al: { scores: { text: string }[] }) =>
   al.scores.some((s) => /best new music|album of the week|classic/i.test(s.text)) ? 1 : 0;
+
+/** Sorts an artist's acclaimed albums by where to start: editors' picks, then most reviewed, then newest. */
+export const startHere = (x: IssueAlbum, y: IssueAlbum) =>
+  editorsPick(y) - editorsPick(x) || y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0);
 
 export type IssueAlbum = {
   key: string;
@@ -217,6 +234,8 @@ export type Issue = {
   picks: Pick[];
   /** Home-city gigs by acts similar to the reader's top artists. */
   likePicks: LikePick[];
+  /** The week's new artist, or null when the discover job found none. */
+  newToYou: NewToYou | null;
   /** All-time favourite albums barely played in the past 12 months. */
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
@@ -271,6 +290,7 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.gaps.map((g) => ({ artist: g.artist, title: g.title })),
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
     ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
+    ...(issue.newToYou ? [{ artist: issue.newToYou.artist, title: issue.newToYou.album.title }] : []),
   ];
 }
 
@@ -285,6 +305,10 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     gaps: issue.gaps.map(row),
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
+    newToYou: issue.newToYou && {
+      ...issue.newToYou,
+      album: { ...issue.newToYou.album, ...albumLinks(covers, issue.newToYou.artist, issue.newToYou.album.title) },
+    },
   };
 }
 
@@ -363,6 +387,8 @@ export function buildIssue(input: {
   covers?: Covers;
   /** Gigs the reader marked "I'm going" (any act, any city). */
   goingGigs?: IssueGig[];
+  /** This week's saved "New to you" pick. */
+  discovery?: IssueDiscovery | null;
   rules: AffiliateRule[];
   now: Date;
 }): Issue {
@@ -505,7 +531,7 @@ export function buildIssue(input: {
       if (!a || (reader.hideKids && isKidsOrXmas(a.name, a.tags))) continue;
       const best = (input.albums ?? [])
         .filter((al) => al.artistKey === g.artistKey && al.acclaimed && al.studio !== false && !notAnAlbum(al.title))
-        .sort((x, y) => editorsPick(y) - editorsPick(x) || y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0))[0];
+        .sort(startHere)[0];
       if (!best) continue;
       seen.add(g.artistKey);
       picks.push({
@@ -586,8 +612,10 @@ export function buildIssue(input: {
   const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, input.covers);
 
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
+  const d = input.discovery;
   return {
     likePicks,
+    newToYou: d ? { ...d, album: { ...d.album, ...albumLinks(input.covers, d.artist, d.album.title) } } : null,
     rediscover,
     yourTickets,
     outNow,

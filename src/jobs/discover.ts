@@ -1,0 +1,138 @@
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import * as schema from "@/db/schema";
+import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
+import { isKidsOrXmas } from "@/lib/genre";
+import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
+import { acclaimedAlbums } from "@/lib/load-issue";
+import { artistKey } from "@/lib/text";
+import { type AnyDb, liveSources, type Sources } from "./weekly";
+
+const { readers, readerArtists, readerAlbums, readerDiscoveries, artists, covers } = schema;
+const DAY = 86_400_000;
+
+/** Similar artists are kept for each reader's top artists, as many as "If you like X" and "New to you" use. */
+export const SIMILAR_TOP_ARTISTS = Math.max(LIKE_TOP_ARTISTS, DISCOVER_TOP_ARTISTS);
+/** Similar-artist lookups per run. */
+export const SIMILAR_LIMIT = 300;
+/** Reviews are looked up for this many of a reader's best candidates. */
+const REVIEWED_CANDIDATES = 200;
+/** The job may run for 300 s (route maxDuration); leave room to log its report. */
+export const DISCOVER_BUDGET_MS = 240_000;
+
+/**
+ * The discover job, run daily before the emails:
+ * 1. Last.fm's similar artists for each reader's top artists, refreshed monthly.
+ * 2. "New to you": one artist a week for each reader without a pick for the current issue, with its cover.
+ * Its own job, so Last.fm lookups don't compete for time with MusicBrainz in the extra job.
+ */
+export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = new Date(), budgetMs = DISCOVER_BUDGET_MS) {
+  const report = { similar: 0, picked: 0, noPick: 0, errors: [] as string[] };
+  const started = Date.now();
+  // The first step gets at most half the time, so a backlog of lookups can't stop readers getting a pick.
+  const spent = (share: number) => Date.now() - started >= budgetMs * share;
+
+  const byReader = new Map<string, { artistKey: string; weight: number }[]>();
+  for (const r of await db.select().from(readerArtists)) {
+    const list = byReader.get(r.readerId);
+    if (list) list.push(r);
+    else byReader.set(r.readerId, [r]);
+  }
+  for (const list of byReader.values()) list.sort((a, b) => b.weight - a.weight);
+
+  if (src.similar) {
+    const tops = new Set([...byReader.values()].flatMap((list) => list.slice(0, SIMILAR_TOP_ARTISTS).map((r) => r.artistKey)));
+    const due = tops.size
+      ? await db
+          .select({ key: artists.key, name: artists.name })
+          .from(artists)
+          .where(
+            and(
+              inArray(artists.key, [...tops]),
+              or(
+                isNull(artists.similarAt),
+                lt(artists.similarAt, new Date(now.getTime() - 30 * DAY)),
+                // Saved before names were kept: "New to you" needs them.
+                sql`jsonb_array_length(${artists.similar}) > 0 and ${artists.similar}->0->>'name' is null`,
+              ),
+            ),
+          )
+          .orderBy(sql`${artists.similarAt} asc nulls first`)
+          .limit(SIMILAR_LIMIT)
+      : [];
+    for (const a of due) {
+      if (spent(0.5)) {
+        report.errors.push("stopped at similar: out of time, the rest carries over to tomorrow");
+        break;
+      }
+      try {
+        const found = await src.similar(a.name);
+        const similar = found.map((s) => ({ key: artistKey(s.name), name: s.name, match: s.match })).filter((s) => s.key && s.key !== a.key);
+        await db.update(artists).set({ similar, similarAt: now }).where(eq(artists.key, a.key));
+        report.similar++;
+      } catch (e) {
+        report.errors.push(`similar ${a.name}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  if (!src.artistInfo) return report;
+  // Readers often share candidates, so each artist is asked about once a run.
+  const asked = new Map<string, Promise<{ listeners: number; tags: string[] } | null>>();
+  const info = (name: string) => {
+    let p = asked.get(name);
+    if (!p) asked.set(name, (p = src.artistInfo!(name)));
+    return p;
+  };
+  const week = issueSaturday(now).toISOString().slice(0, 10);
+  const hasPick = db.select({ id: readerDiscoveries.readerId }).from(readerDiscoveries).where(eq(readerDiscoveries.week, week));
+  const waiting = await db
+    .select({ id: readers.id, hideKids: readers.hideKids })
+    .from(readers)
+    .where(sql`${readers.id} not in ${hasPick}`);
+  for (const r of waiting) {
+    if (spent(1)) {
+      report.errors.push("stopped at new to you: out of time, the rest carries over to tomorrow");
+      break;
+    }
+    try {
+      const mine = byReader.get(r.id) ?? [];
+      if (!mine.length) continue;
+      const rows = await db.select().from(artists).where(inArray(artists.key, mine.map((m) => m.artistKey)));
+      const byKey = new Map(rows.map((a) => [a.key, a]));
+      const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
+      const past = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
+      const candidates = rankCandidates({
+        top: mine.flatMap((m) => {
+          const a = byKey.get(m.artistKey);
+          return a && !(r.hideKids && isKidsOrXmas(a.name, a.tags)) ? [{ name: a.name, weight: m.weight, similar: a.similar }] : [];
+        }),
+        exclude: new Set([...mine.map((m) => m.artistKey), ...played.map((p) => p.key), ...past.map((p) => p.key)]),
+      }).slice(0, REVIEWED_CANDIDATES);
+      const pick = await chooseDiscovery({
+        candidates,
+        albums: await acclaimedAlbums(db, candidates.map((c) => c.key)),
+        hideKids: r.hideKids,
+        info,
+      });
+      if (!pick) {
+        report.noPick++;
+        continue;
+      }
+      const { title, year, scores, wikiUrl } = pick.album;
+      await db
+        .insert(readerDiscoveries)
+        .values({ readerId: r.id, week, artistKey: pick.artistKey, artist: pick.artist, because: pick.because, album: { title, year, scores, wikiUrl } })
+        .onConflictDoNothing();
+      report.picked++;
+      // The extra job finds covers for everything else, but it has already run by now.
+      if (src.cover) {
+        const key = coverKey(pick.artist, title);
+        const [known] = await db.select({ key: covers.key }).from(covers).where(eq(covers.key, key));
+        if (!known) await db.insert(covers).values({ key, ...(await src.cover(pick.artist, title)), checkedAt: now }).onConflictDoNothing();
+      }
+    } catch (e) {
+      report.errors.push(`new to you ${r.id}: ${(e as Error).message}`);
+    }
+  }
+  return report;
+}

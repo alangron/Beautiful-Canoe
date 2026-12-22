@@ -13,6 +13,10 @@
       "schedule": "37 5 * * *"
     },
     {
+      "path": "/api/cron?part=discover",
+      "schedule": "17 6 * * *"
+    },
+    {
       "path": "/api/weekly-email",
       "schedule": "7 7 * * *"
     },

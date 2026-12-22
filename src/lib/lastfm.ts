@@ -130,6 +130,18 @@ export async function similarArtists(name: string, f: Fetch = fetch): Promise<{ 
   return list.map((a) => ({ name: a.name, match: Number(a.match) })).filter((a) => a.name && a.match > 0);
 }
 
+/** An artist's Last.fm listener count and top tags, or null if Last.fm doesn't know them. */
+export async function artistInfo(name: string, f: Fetch = fetch): Promise<{ listeners: number; tags: string[] } | null> {
+  try {
+    const body = await call({ method: "artist.getinfo", artist: name, autocorrect: "1" }, f);
+    const tags: { name: string }[] = body.artist?.tags?.tag ?? [];
+    return { listeners: Number(body.artist?.stats?.listeners ?? 0), tags: tags.map((t) => t.name.toLowerCase()) };
+  } catch (e) {
+    if (e instanceof LastfmError && e.code === 6) return null; // "The artist you supplied could not be found"
+    throw e;
+  }
+}
+
 /** An artist's most popular albums on Last.fm, used as the list of albums to check for acclaim. */
 export async function artistTopAlbums(name: string, f: Fetch = fetch): Promise<string[]> {
   const body = await call({ method: "artist.gettopalbums", artist: name, autocorrect: "1", limit: "15" }, f);
