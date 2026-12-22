@@ -255,8 +255,10 @@ export const GAP_MIN_TOP_PLAYS = 30;
 /** Loved, lately untouched: albums with at least REDISCOVER_MIN_PLAYS plays all time and at most REDISCOVER_MAX_RECENT in the past year. */
 export const REDISCOVER_MIN_PLAYS = 50;
 export const REDISCOVER_MAX_RECENT = 2;
-export const REDISCOVER_COUNT = 5;
-export const GAPS_PER_ISSUE = 5;
+export const REDISCOVER_COUNT = 3;
+/** The favourites REDISCOVER_COUNT are taken from in turn, so the section changes each week. */
+export const REDISCOVER_POOL = 15;
+export const GAPS_PER_ISSUE = 3;
 export const RADAR_DAYS = 365;
 export const OUT_NOW_DAYS = 14;
 export const WATCH_DAYS = 14;
@@ -363,9 +365,14 @@ export function findGaps(opts: {
       ...albumLinks(opts.covers, artist, gap.a.title),
     });
   }
-  if (candidates.length <= GAPS_PER_ISSUE) return candidates;
-  const start = ((opts.number - 1) * GAPS_PER_ISSUE) % candidates.length;
-  return Array.from({ length: GAPS_PER_ISSUE }, (_, i) => candidates[(start + i) % candidates.length]);
+  return rotate(candidates, GAPS_PER_ISSUE, opts.number);
+}
+
+/** The next `count` items for this issue number, going round the list so each week's differ. */
+function rotate<T>(list: T[], count: number, number: number): T[] {
+  if (list.length <= count) return list;
+  const start = ((number - 1) * count) % list.length;
+  return Array.from({ length: count }, (_, i) => list[(start + i) % list.length]);
 }
 
 /** The Saturday that names the issue: the most recent Saturday on or before `d` (UTC). */
@@ -612,7 +619,7 @@ export function buildIssue(input: {
       going: true,
     }));
 
-  const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, input.covers);
+  const rediscover = findRediscover(input.readerAlbums ?? [], reader.hideKids, byKey, number, input.covers);
 
   const ranked = [...weight.keys()].sort((a, b) => weight.get(b)! - weight.get(a)!);
   const d = input.discovery;
@@ -656,12 +663,13 @@ export function buildIssue(input: {
 
 /**
  * Loved, lately untouched: the reader's most-played albums of all time that they've barely played
- * in the past 12 months. Empty until a 12-month import has happened (no recent plays recorded at all).
+ * in the past 12 months, a few each issue in turn. Empty until a 12-month import has happened (no recent plays recorded at all).
  */
 export function findRediscover(
   readerAlbums: IssueReaderAlbum[],
   hideKids: boolean,
   artists: Map<string, IssueArtist>,
+  number: number,
   covers?: Covers,
 ): Rediscover[] {
   if (!readerAlbums.some((r) => (r.recentPlays ?? 0) > 0)) return [];
@@ -676,7 +684,7 @@ export function findRediscover(
     if (hideKids && isKidsOrXmas(name, a?.tags ?? [])) continue;
     seenArtist.add(r.artistKey);
     out.push({ artist: name, title: r.title, plays: r.plays, recentPlays: r.recentPlays ?? 0, ...albumLinks(covers, name, r.title) });
-    if (out.length >= REDISCOVER_COUNT) break;
+    if (out.length >= REDISCOVER_POOL) break;
   }
-  return out;
+  return rotate(out, REDISCOVER_COUNT, number);
 }
