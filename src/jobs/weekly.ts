@@ -25,7 +25,8 @@ import {
   userTopAlbums,
   type WeightedArtist,
 } from "@/lib/lastfm";
-import { artistReleases, type FoundRelease } from "@/lib/musicbrainz";
+import type { FamilyLink } from "@/lib/family";
+import { albumIsBy, artistFamily, artistReleases, type FoundRelease } from "@/lib/musicbrainz";
 import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,6 +69,10 @@ export type Sources = {
   similar?: (name: string) => Promise<{ name: string; match: number }[]>;
   /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
   artistInfo?: (name: string, user: string) => Promise<ArtistInfo | null>;
+  /** Acts sharing a person with an artist, found through albums readers play, for "Family tree". Optional (MusicBrainz). */
+  family?: (name: string, albums: string[], until: number) => Promise<{ mbid: string; links: FamilyLink[] } | null>;
+  /** Whether an album is by exactly this MusicBrainz artist, for "Family tree". Optional (MusicBrainz). */
+  albumIsBy?: (mbid: string, title: string) => Promise<boolean>;
   /** An act's albums to start with, and their covers, for "Do your homework". Optional (Last.fm and Deezer). */
   starters?: (name: string) => Promise<DeezerStarter[]>;
 };
@@ -124,6 +129,11 @@ export const liveSources: Sources = {
   releases: async (name, from, to) => {
     await sleep(1500);
     return artistReleases(name, from, to);
+  },
+  family: (name, albums, until) => artistFamily(name, albums, fetch, undefined, until),
+  albumIsBy: async (mbid, title) => {
+    await sleep(1100);
+    return albumIsBy(mbid, title);
   },
 };
 
