@@ -96,6 +96,7 @@ export function matchJamBase(events: JamBaseEvent[], followed: Map<string, strin
         lat: num(loc.geo?.latitude),
         lon: num(loc.geo?.longitude),
         lineup: acts.filter((a) => artistKey(a) !== key),
+        eventName: e.name?.trim() || null,
         ticketUrl: bestTicketUrl(e),
         soldOut: false,
         source: "jambase",

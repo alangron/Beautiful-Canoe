@@ -146,7 +146,9 @@ export class OutOfTime extends Error {}
  * One request to find the artist, one to read it and one per member, about a second apart. Gives up with an OutOfTime error once `until` (ms) has passed.
  */
 export async function artistFamily(name: string, albums: string[], f: typeof fetch = fetch, wait: () => Promise<void> = pause, until = Infinity): Promise<{ mbid: string; links: FamilyLink[] } | null> {
-  const key = artistKey(name);
+  // Last.fm drops the "and" or "&" from some names: "~2" lets the search skip a word, and names are compared without it.
+  const bare = (s?: string) => artistKey(s ?? "").replace(/\band /g, "");
+  const key = bare(name);
   let mbid: string | undefined;
   const turn = async () => {
     if (Date.now() >= until) throw new OutOfTime();
@@ -156,14 +158,14 @@ export async function artistFamily(name: string, albums: string[], f: typeof fet
     await turn();
     const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>(
       "release-group",
-      { query: `releasegroup:${quoted(title)} AND artist:${quoted(name)}`, limit: "10" },
+      { query: `releasegroup:${quoted(title)} AND artist:${quoted(name)}~2`, limit: "10" },
       f,
       FAMILY_RETRIES,
     );
     const ids = (body?.["release-groups"] ?? [])
       .filter((g) => artistKey(g.title ?? "") === artistKey(title))
       .flatMap((g) => g["artist-credit"] ?? [])
-      .filter((c) => artistKey(c.artist?.name ?? "") === key || artistKey(c.name ?? "") === key)
+      .filter((c) => bare(c.artist?.name) === key || bare(c.name) === key)
       .flatMap((c) => c.artist?.id ?? []);
     // Two artists of the same name with an album of the same name (often self-titled): try the next album.
     if (new Set(ids).size === 1) {

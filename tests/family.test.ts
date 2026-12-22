@@ -91,6 +91,18 @@ describe("MusicBrainz family links", () => {
   });
 });
 
+it("finds an artist whose name Last.fm writes without the 'and'", async () => {
+  const f = (async (u: string) =>
+    new Response(
+      JSON.stringify(
+        u.includes("/artist/")
+          ? { id: "kg", name: "King Gizzard & the Lizard Wizard", type: "Group" }
+          : { "release-groups": [{ id: "1", title: "Butterfly 3000", "artist-credit": [{ artist: { id: "kg", name: "King Gizzard & the Lizard Wizard" } }] }] },
+      ),
+    )) as unknown as typeof fetch;
+  expect(await artistFamily("King Gizzard  The Lizard Wizard", ["Butterfly 3000"], f, async () => {})).toEqual({ mbid: "kg", links: [] });
+});
+
 describe("choosing", () => {
   const info = async () => ({ listeners: 1, tags: [], plays: 0 });
   it("takes each artist's turn before anyone's second, and gives recently used artists a rest", async () => {
@@ -167,7 +179,7 @@ describe("family jobs", () => {
 it("shows the connection in Recommendations, with the names in bold", () => {
   const issue = {
     familyTree: [{ artist: "Mutoid Man", from: "Converge", people: [person("Ben Koller", member({ instruments: ["drums"] }))], album: { ...album("Mutoid Man"), deezerUrl: "d", spotifyUrl: "s" } }],
-    newToYou: null, gaps: [], rediscover: [], picks: [], likePicks: [], cities: [],
+    newToYou: null, homework: [], gaps: [], rediscover: [], picks: [], likePicks: [], cities: [],
   } as unknown as Issue;
   const group = recommendations(issue).find((g) => g.id === "family-tree")!;
   expect(group.items[0]).toMatchObject({
