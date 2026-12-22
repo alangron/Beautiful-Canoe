@@ -1,7 +1,15 @@
 import type { FamilyLink, Part } from "./family";
 import { artistKey } from "./text";
 
-export type FoundRelease = { id: string; artistKey: string; title: string; type: string; date: string };
+export type FoundRelease = {
+  id: string;
+  artistKey: string;
+  title: string;
+  type: string;
+  date: string;
+  /** MusicBrainz ids of the credited acts with this name (several acts can share a name). */
+  artistIds?: string[];
+};
 
 type MbReleaseGroup = {
   id: string;
@@ -49,9 +57,10 @@ export function parseReleaseGroups(name: string, groups: MbReleaseGroup[], from:
     const type = g["primary-type"];
     if (type !== "Album" && type !== "EP") continue;
     if ((g["secondary-types"] ?? []).length) continue;
-    const credited = (g["artist-credit"] ?? []).some((c) => artistKey(c.artist?.name ?? c.name ?? "") === key);
-    if (!credited || !g.title) continue;
-    out.push({ id: g.id, artistKey: key, title: g.title, type, date });
+    const credits = (g["artist-credit"] ?? []).filter((c) => artistKey(c.artist?.name ?? c.name ?? "") === key);
+    if (!credits.length || !g.title) continue;
+    const artistIds = credits.map((c) => c.artist?.id).filter((id): id is string => !!id);
+    out.push({ id: g.id, artistKey: key, title: g.title, type, date, artistIds });
   }
   return out;
 }
