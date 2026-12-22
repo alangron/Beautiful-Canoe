@@ -77,7 +77,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   const [discovery] = await db
     .select()
     .from(readerDiscoveries)
-    .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime()))));
+    .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime())), eq(readerDiscoveries.plays, 0)));
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -90,7 +90,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     homeGigs: homeGigRows,
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
-    discovery: discovery && { artist: discovery.artist, because: discovery.because, plays: discovery.plays, album: discovery.album },
+    discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
     rules: affiliateRules(),
     now,
   });
