@@ -450,6 +450,8 @@ export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers
 export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150, similar: 300 };
 /** "If you like X" uses each reader's top SIMILAR_TOP_ARTISTS artists. */
 export const SIMILAR_TOP_ARTISTS = 100;
+/** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
+export const EXTRA_BUDGET_MS = 240_000;
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
@@ -458,9 +460,26 @@ export const SIMILAR_TOP_ARTISTS = 100;
  * 2. Reception: look up the reviews (Wikipedia ratings box) of releases out in the
  *    past three weeks, every two days, since reviews keep arriving.
  */
-export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_EXTRA_LIMITS) {
+export async function runExtra(
+  db: AnyDb,
+  src: Sources = liveSources,
+  now = new Date(),
+  limits = DEFAULT_EXTRA_LIMITS,
+  budgetMs = EXTRA_BUDGET_MS,
+) {
   const report = { releaseArtists: 0, releases: 0, reviewed: 0, covers: 0, similar: 0, errors: [] as string[] };
   if (!src.releases) return report;
+  // Stop starting new lookups before the platform kills the job, so it always finishes and logs its report.
+  // Whatever is left over goes first the next night.
+  const started = Date.now();
+  let outOfTime = false;
+  const timeUp = (step: string) => {
+    if (outOfTime) return true;
+    if (Date.now() - started < budgetMs) return false;
+    outOfTime = true;
+    report.errors.push(`stopped at ${step}: out of time, the rest carries over to tomorrow`);
+    return true;
+  };
   const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
   const from = iso(now.getTime() - 30 * DAY);
@@ -474,6 +493,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
     .limit(limits.releaseArtists);
   let streak = 0;
   for (const a of due) {
+    if (timeUp("releases")) break;
     try {
       const found = await src.releases(a.name, from, to);
       for (const r of found) {
@@ -509,6 +529,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
     .orderBy(sql`${releases.reviewsAt} asc nulls first`)
     .limit(limits.reviewChecks);
   for (const r of recent) {
+    if (timeUp("reviews")) break;
     try {
       const found = await src.acclaim(r.artist, r.title);
       await db
@@ -528,7 +549,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
   await db.delete(releases).where(lt(releases.date, iso(now.getTime() - 60 * DAY)));
 
   // Covers and real Deezer pages for the albums readers' issues show. Misses are retried after a month.
-  if (src.cover) {
+  if (src.cover && !timeUp("covers")) {
     const wanted = new Map<string, { artist: string; title: string }>();
     for (const r of await db.select({ token: readers.token }).from(readers)) {
       const issue = await loadIssue(db, r.token, now);
@@ -539,6 +560,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
     const fresh = new Set(known.filter((c) => c.coverUrl || c.checkedAt > new Date(now.getTime() - 30 * DAY)).map((c) => c.key));
     for (const key of keys.filter((k) => !fresh.has(k)).slice(0, limits.covers)) {
       const a = wanted.get(key)!;
+      if (timeUp("covers")) break;
       try {
         const found = await src.cover(a.artist, a.title);
         await db
@@ -553,7 +575,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
   }
 
   // "If you like X": Last.fm's similar artists for each reader's top artists, refreshed monthly.
-  if (src.similar) {
+  if (src.similar && !timeUp("similar")) {
     const ra = await db.select().from(readerArtists);
     const byReader = new Map<string, { artistKey: string; weight: number }[]>();
     for (const r of ra) byReader.set(r.readerId, [...(byReader.get(r.readerId) ?? []), r]);
@@ -569,6 +591,7 @@ export async function runExtra(db: AnyDb, src: Sources = liveSources, now = new 
           .limit(limits.similar ?? 300)
       : [];
     for (const a of due) {
+      if (timeUp("similar")) break;
       try {
         const found = await src.similar(a.name);
         const similar = found.map((s) => ({ key: artistKey(s.name), match: s.match })).filter((s) => s.key && s.key !== a.key);
