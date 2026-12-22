@@ -24,7 +24,19 @@ export async function acclaimedAlbums(db: AnyDb, artistKeys: string[]): Promise<
 /** Load everything a reader's issue needs and build it. Returns null for an unknown token. */
 export async function loadIssue(db: AnyDb, token: string, now = new Date()): Promise<Issue | null> {
   const [reader] = await db.select().from(readers).where(eq(readers.token, token)).limit(1);
-  if (!reader) return null;
+  return reader ? loadFor(db, reader, now) : null;
+}
+
+/**
+ * The read-only copy of a reader's issue that others see. The gigs they're going to are never loaded, so nothing
+ * built from them (Your tickets, "Going" marks, homework) can show where they'll be.
+ */
+export async function loadSharedIssue(db: AnyDb, readerId: string, now = new Date()): Promise<Issue | null> {
+  const [reader] = await db.select().from(readers).where(eq(readers.id, readerId)).limit(1);
+  return reader ? loadFor(db, reader, now, true) : null;
+}
+
+async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date, shared = false): Promise<Issue> {
   const ra = await db
     .select({ artistKey: readerArtists.artistKey, weight: readerArtists.weight })
     .from(readerArtists)
@@ -67,7 +79,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
       : Promise.resolve([]),
   ]);
   // Gigs the reader marked "I'm going", whoever is playing.
-  const goingIds = (await db.select({ id: readerGigs.gigId }).from(readerGigs).where(eq(readerGigs.readerId, reader.id))).map((r) => r.id);
+  const goingIds = shared ? [] : (await db.select({ id: readerGigs.gigId }).from(readerGigs).where(eq(readerGigs.readerId, reader.id))).map((r) => r.id);
   const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
   const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
