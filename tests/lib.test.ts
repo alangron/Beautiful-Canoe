@@ -281,6 +281,19 @@ describe("deezerAlbum", () => {
     expect(await deezerAlbum("Modern Woman", "Johnny's Dreamworld", f)).toEqual({ coverUrl: "https://c/2.jpg", deezerUrl: "https://www.deezer.com/album/2" });
     expect(await deezerAlbum("Modern Woman", "Other Album", f)).toEqual({ coverUrl: null, deezerUrl: null });
   });
+
+  it("falls back to the artist's own page when the album isn't on Deezer", async () => {
+    const artists = { data: [
+      { name: "Fat Dog", link: "https://www.deezer.com/artist/2", nb_fan: 900 },
+      { name: "Fat Dog", link: "https://www.deezer.com/artist/3", nb_fan: 4 },
+      { name: "Kneecap", link: "https://www.deezer.com/artist/1", nb_fan: 5000 },
+    ] };
+    const f = (async (url: string) =>
+      new Response(JSON.stringify(String(url).includes("/search/artist") ? artists : { data: [] }))) as unknown as typeof fetch;
+    expect(await deezerAlbum("Fat Dog", "Woof.", f)).toEqual({ coverUrl: null, deezerUrl: "https://www.deezer.com/artist/2" });
+    expect(await deezerAlbum("Fat Dog", "", f)).toEqual({ coverUrl: null, deezerUrl: "https://www.deezer.com/artist/2" });
+    expect(await deezerAlbum("Nobody", "Nothing", f)).toEqual({ coverUrl: null, deezerUrl: null });
+  });
 });
 
 describe("mergeSameStory short headlines", () => {

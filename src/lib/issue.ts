@@ -295,6 +295,8 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
     ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
     ...(issue.newToYou ? [{ artist: issue.newToYou.artist, title: issue.newToYou.album.title }] : []),
+    // "If you like" acts link their artist page (empty title).
+    ...issue.likePicks.map((p) => ({ artist: p.artist, title: "" })),
   ];
 }
 
@@ -309,6 +311,7 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     gaps: issue.gaps.map(row),
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
+    likePicks: issue.likePicks.map((p) => ({ ...p, deezerUrl: covers.get(coverKey(p.artist, ""))?.deezerUrl ?? p.deezerUrl })),
     newToYou: issue.newToYou && {
       ...issue.newToYou,
       album: { ...issue.newToYou.album, ...albumLinks(covers, issue.newToYou.artist, issue.newToYou.album.title) },
