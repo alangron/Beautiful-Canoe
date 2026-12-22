@@ -71,6 +71,13 @@
       "when": 1797706484986,
       "tag": "0009_similar_artists",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797939525466,
+      "tag": "0010_new_to_you",
+      "breakpoints": true
     }
   ]
 }

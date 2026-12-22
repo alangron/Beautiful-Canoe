@@ -14,7 +14,9 @@ import { type FoundGig, gigId } from "@/lib/gigs/types";
 import { type Acclaim, albumAcclaim } from "@/lib/acclaim";
 import {
   type AlbumPlays,
+  type ArtistInfo,
   albumKey,
+  artistInfo,
   artistTags,
   artistTopAlbums,
   readerTopArtists,
@@ -61,8 +63,10 @@ export type Sources = {
   cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
   /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
   releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
-  /** Last.fm similar artists, for "If you like X" picks. Optional. */
+  /** Last.fm similar artists, for "If you like X" and "New to you" (the discover job). Optional. */
   similar?: (name: string) => Promise<{ name: string; match: number }[]>;
+  /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
+  artistInfo?: (name: string, user: string) => Promise<ArtistInfo | null>;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -102,6 +106,7 @@ export const liveSources: Sources = {
   topAlbums: (user) => userTopAlbums(user),
   topAlbumsYear: (user) => userTopAlbums(user, fetch, "12month"),
   similar: (name) => similarArtists(name),
+  artistInfo: (name, user) => artistInfo(name, user),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.
@@ -446,10 +451,8 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
   return [...byId.values()];
 }
 
-export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number; similar?: number };
-export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150, similar: 300 };
-/** "If you like X" uses each reader's top SIMILAR_TOP_ARTISTS artists. */
-export const SIMILAR_TOP_ARTISTS = 100;
+export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150 };
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
 
@@ -467,7 +470,7 @@ export async function runExtra(
   limits = DEFAULT_EXTRA_LIMITS,
   budgetMs = EXTRA_BUDGET_MS,
 ) {
-  const report = { releaseArtists: 0, releases: 0, reviewed: 0, covers: 0, similar: 0, errors: [] as string[] };
+  const report = { releaseArtists: 0, releases: 0, reviewed: 0, covers: 0, errors: [] as string[] };
   if (!src.releases) return report;
   // Stop starting new lookups before the platform kills the job, so it always finishes and logs its report.
   // Whatever is left over goes first the next night.
@@ -570,35 +573,6 @@ export async function runExtra(
         report.covers++;
       } catch (e) {
         report.errors.push(`cover ${a.artist} – ${a.title}: ${(e as Error).message}`);
-      }
-    }
-  }
-
-  // "If you like X": Last.fm's similar artists for each reader's top artists, refreshed monthly.
-  if (src.similar && !timeUp("similar")) {
-    const ra = await db.select().from(readerArtists);
-    const byReader = new Map<string, { artistKey: string; weight: number }[]>();
-    for (const r of ra) byReader.set(r.readerId, [...(byReader.get(r.readerId) ?? []), r]);
-    const tops = new Set<string>();
-    for (const list of byReader.values())
-      for (const r of list.sort((a, b) => b.weight - a.weight).slice(0, SIMILAR_TOP_ARTISTS)) tops.add(r.artistKey);
-    const due = tops.size
-      ? await db
-          .select({ key: artists.key, name: artists.name })
-          .from(artists)
-          .where(and(inArray(artists.key, [...tops]), or(isNull(artists.similarAt), lt(artists.similarAt, new Date(now.getTime() - 30 * DAY)))))
-          .orderBy(sql`${artists.similarAt} asc nulls first`)
-          .limit(limits.similar ?? 300)
-      : [];
-    for (const a of due) {
-      if (timeUp("similar")) break;
-      try {
-        const found = await src.similar(a.name);
-        const similar = found.map((s) => ({ key: artistKey(s.name), match: s.match })).filter((s) => s.key && s.key !== a.key);
-        await db.update(artists).set({ similar, similarAt: now }).where(eq(artists.key, a.key));
-        report.similar++;
-      } catch (e) {
-        report.errors.push(`similar ${a.name}: ${(e as Error).message}`);
       }
     }
   }

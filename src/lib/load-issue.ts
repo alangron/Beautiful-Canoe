@@ -3,12 +3,23 @@ import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { cityByKey } from "./cities";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
-import { attachCovers, buildIssue, coverKey, type Issue, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
+import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
 import { affiliateRules } from "./tickets";
 
-const { readers, readerArtists, readerAlbums, readerGigs, albums, artists, articles, gigs, releases, reviews, covers } = schema;
+const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Acclaimed albums by these artists, from three places: Wikipedia ratings boxes, the bundled Pitchfork
+ * and Needle Drop datasets, and the review archive built nightly from music sites' feeds.
+ */
+export async function acclaimedAlbums(db: AnyDb, artistKeys: string[]): Promise<IssueAlbum[]> {
+  if (!artistKeys.length) return [];
+  const wikiRows = await db.select().from(albums).where(and(inArray(albums.artistKey, artistKeys), eq(albums.acclaimed, true)));
+  const reviewRows = await db.select().from(reviews).where(inArray(reviews.artistKey, artistKeys));
+  return mergeAlbums(mergeAlbums(wikiRows, acclaimFromSeed(artistKeys)), acclaimFromReviews(reviewRows));
+}
 
 /** Load everything a reader's issue needs and build it. Returns null for an unknown token. */
 export async function loadIssue(db: AnyDb, token: string, now = new Date()): Promise<Issue | null> {
@@ -60,17 +71,13 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
   const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
   const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
-  const [pickArtistRows, wikiRows, reviewRows] = await inOrder([
-    pickKeys.length ? db.select().from(artists).where(inArray(artists.key, pickKeys)) : Promise.resolve([]),
-    db
-      .select()
-      .from(albums)
-      .where(and(inArray(albums.artistKey, allKeys), eq(albums.acclaimed, true))),
-    allKeys.length ? db.select().from(reviews).where(inArray(reviews.artistKey, allKeys)) : Promise.resolve([]),
-  ]);
-  // Acclaim from three places: Wikipedia ratings boxes, the bundled Pitchfork and Needle Drop
-  // datasets, and the review archive built nightly from music sites' feeds.
-  const albumRows = mergeAlbums(mergeAlbums(wikiRows, acclaimFromSeed(allKeys)), acclaimFromReviews(reviewRows));
+  const pickArtistRows = pickKeys.length ? await db.select().from(artists).where(inArray(artists.key, pickKeys)) : [];
+  const albumRows = await acclaimedAlbums(db, allKeys);
+  // This week's "New to you" artist, chosen by the discover job.
+  const [discovery] = await db
+    .select()
+    .from(readerDiscoveries)
+    .where(and(eq(readerDiscoveries.readerId, reader.id), eq(readerDiscoveries.week, isoDay(issueSaturday(now).getTime()))));
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -83,6 +90,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     homeGigs: homeGigRows,
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
+    discovery: discovery && { artist: discovery.artist, because: discovery.because, plays: discovery.plays, album: discovery.album },
     rules: affiliateRules(),
     now,
   });

@@ -25,6 +25,7 @@ export default function PrivacyPage() {
               Your top artists and albums with play counts, read from your public Last.fm profile about once a week. They
               decide what goes in your issue.
             </li>
+            <li>The new artist we recommended to you each week, so you never get the same one twice.</li>
             <li>When we last emailed you, so you get one issue a week.</li>
           </ul>
           <p>

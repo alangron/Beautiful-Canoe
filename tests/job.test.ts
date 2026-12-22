@@ -4,6 +4,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { sendWeeklyEmails, setWeeklyEmail } from "@/jobs/email";
+import { runDiscover } from "@/jobs/discover";
 import { type AnyDb, importReaderArtists, runDaily, runExtra, DEFAULT_EXTRA_LIMITS, type Sources } from "@/jobs/weekly";
 import type { OutgoingEmail } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
@@ -308,8 +309,8 @@ describe("daily job and issue", () => {
       similar: async (name) => (name === "Geese" ? [{ name: "Modern Woman", match: 0.6 }, { name: "Weak Match", match: 0.1 }] : []),
     };
     await runDaily(db, src, NOW);
-    const extra = await runExtra(db, src, NOW);
-    expect(extra.similar).toBeGreaterThan(0);
+    const discover = await runDiscover(db, src, NOW);
+    expect(discover.similar).toBeGreaterThan(0);
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.likePicks.map((p) => [p.artist, p.because, p.venue])).toEqual([["Modern Woman", "Geese", "Yellow Arch"]]);
   });

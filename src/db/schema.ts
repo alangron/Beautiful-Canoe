@@ -60,6 +60,29 @@ export const readerAlbums = pgTable(
   (t) => [primaryKey({ columns: [t.readerId, t.albumKey] })],
 );
 
+/** The "New to you" artist chosen for a reader each week. Kept, so nobody is recommended twice. */
+export const readerDiscoveries = pgTable(
+  "reader_discoveries",
+  {
+    readerId: uuid("reader_id")
+      .notNull()
+      .references(() => readers.id, { onDelete: "cascade" }),
+    /** The issue's Saturday, YYYY-MM-DD. */
+    week: text("week").notNull(),
+    artistKey: text("artist_key").notNull(),
+    artist: text("artist").notNull(),
+    /** The reader's own artists that led to this one, strongest first. */
+    because: jsonb("because").$type<string[]>().notNull(),
+    /** The reader's all-time plays of the artist when picked. */
+    plays: integer("plays").notNull(),
+    /** The acclaimed album to start with. */
+    album: jsonb("album")
+      .$type<{ title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null }>()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.readerId, t.week] })],
+);
+
 /** Gigs a reader has said they're going to ("I'm going"), keyed by the gig id. */
 export const readerGigs = pgTable(
   "reader_gigs",
@@ -102,8 +125,8 @@ export const artists = pgTable("artists", {
   albumsAt: timestamp("albums_at", { withTimezone: true }),
   /** When MusicBrainz was last asked for this artist's recent and upcoming releases. */
   releasesAt: timestamp("releases_at", { withTimezone: true }),
-  /** Last.fm's similar artists, for "If you like X" gig picks: artist keys with a 0–1 match. */
-  similar: jsonb("similar").$type<{ key: string; match: number }[]>().notNull().default([]),
+  /** Last.fm's similar artists, for "If you like X" gig picks and "New to you": keys and names with a 0–1 match. */
+  similar: jsonb("similar").$type<{ key: string; name?: string; match: number }[]>().notNull().default([]),
   similarAt: timestamp("similar_at", { withTimezone: true }),
 });
 
