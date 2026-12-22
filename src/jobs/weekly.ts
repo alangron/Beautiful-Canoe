@@ -14,6 +14,7 @@ import { type FoundGig, gigId } from "@/lib/gigs/types";
 import { type Acclaim, albumAcclaim } from "@/lib/acclaim";
 import {
   type AlbumPlays,
+  type ArtistInfo,
   albumKey,
   artistInfo,
   artistTags,
@@ -64,8 +65,8 @@ export type Sources = {
   releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
   /** Last.fm similar artists, for "If you like X" and "New to you" (the discover job). Optional. */
   similar?: (name: string) => Promise<{ name: string; match: number }[]>;
-  /** An artist's Last.fm listeners and tags, null if unknown, for "New to you". Optional. */
-  artistInfo?: (name: string) => Promise<{ listeners: number; tags: string[] } | null>;
+  /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
+  artistInfo?: (name: string, user: string) => Promise<ArtistInfo | null>;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -105,7 +106,7 @@ export const liveSources: Sources = {
   topAlbums: (user) => userTopAlbums(user),
   topAlbumsYear: (user) => userTopAlbums(user, fetch, "12month"),
   similar: (name) => similarArtists(name),
-  artistInfo: (name) => artistInfo(name),
+  artistInfo: (name, user) => artistInfo(name, user),
   artistAlbums: (name) => artistTopAlbums(name),
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.

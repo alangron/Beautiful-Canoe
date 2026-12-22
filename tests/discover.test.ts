@@ -51,7 +51,7 @@ describe("chooseDiscovery", () => {
 
   it("marks down very popular artists and needs a well-reviewed studio album", async () => {
     const asked: string[] = [];
-    const pick = await chooseDiscovery({ candidates, albums, hideKids: true, info: async (n) => (asked.push(n), { listeners: listeners[n], tags: [] }) });
+    const pick = await chooseDiscovery({ candidates, albums, hideKids: true, info: async (n) => (asked.push(n), { listeners: listeners[n], tags: [], plays: 0 }) });
     expect(pick).toMatchObject({ artist: "Right", because: ["Aye", "Bee"], album: { title: "Debut" } });
     expect(asked).toEqual(["Huge", "Right"]); // Lower can't win, so it isn't looked up
   });
@@ -61,9 +61,15 @@ describe("chooseDiscovery", () => {
       candidates,
       albums,
       hideKids: true,
-      info: async (n) => (n === "Huge" ? null : { listeners: 1, tags: n === "Right" ? ["disney"] : [] }),
+      info: async (n) => (n === "Huge" ? null : { listeners: 1, plays: 0, tags: n === "Right" ? ["disney"] : [] }),
     });
     expect(pick?.artist).toBe("Lower");
+  });
+
+  it("skips artists the reader has already played 10 times", async () => {
+    const plays: Record<string, number> = { Huge: 40, Right: 10, Lower: 9 };
+    const pick = await chooseDiscovery({ candidates, albums, hideKids: true, info: async (n) => ({ listeners: 1, tags: [], plays: plays[n] }) });
+    expect(pick).toMatchObject({ artist: "Lower", plays: 9 });
   });
 
   it("halves the score at four times the popular mark", () => {
@@ -86,7 +92,7 @@ describe("discover job", () => {
       name === "Geese"
         ? [{ name: "First Pick", match: 1 }, { name: "Second Pick", match: 0.6 }, { name: "Dabbled", match: 1 }]
         : [{ name: "Second Pick", match: 0.3 }, { name: "Kids Pick", match: 1 }],
-    artistInfo: async () => ({ listeners: 1000, tags: ["indie rock"] }),
+    artistInfo: async () => ({ listeners: 1000, tags: ["indie rock"], plays: 2 }),
     cover: async () => (covers++, { coverUrl: "https://c/1.jpg", deezerUrl: "https://www.deezer.com/album/1" }),
   } as unknown as Sources;
 
@@ -109,21 +115,22 @@ describe("discover job", () => {
       { readerId: r.id, artistKey: "converge", weight: 1 },
       { readerId: r.id, artistKey: "huntr x", weight: 3 },
     ]);
-    // An artist outside the top list the reader has still played.
-    await db.insert(schema.readerAlbums).values({ readerId: r.id, albumKey: "dabbled|once", artistKey: "dabbled", title: "Once", plays: 1 });
+    // An artist outside the top list the reader has still played plenty.
+    await db.insert(schema.readerAlbums).values({ readerId: r.id, albumKey: "dabbled|once", artistKey: "dabbled", title: "Once", plays: 12 });
     const scores = [{ source: "Pitchfork", text: "8.5/10", url: "https://pitchfork.com/x" }];
     await db.insert(schema.albums).values(
       ["First Pick", "Second Pick", "Dabbled"].map((n) => ({ key: `${n.toLowerCase()}|debut`, artistKey: n.toLowerCase(), title: "Debut", year: 2021, studio: true, acclaimed: true, scores })),
     );
   });
 
-  it("picks one unplayed artist a week, keeps it all week and never repeats it", async () => {
+  it("picks one new artist a week, keeps it all week and never repeats it", async () => {
     expect((await loadIssue(db, "tok", NOW))!.newToYou).toBeNull();
     expect(await runDiscover(db, src, NOW)).toEqual({ similar: 3, picked: 1, noPick: 0, errors: [] });
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.newToYou).toMatchObject({
       artist: "First Pick",
       because: ["Geese"],
+      plays: 2,
       album: { title: "Debut", year: 2021, cover: "https://c/1.jpg", deezerUrl: "https://www.deezer.com/album/1" },
     });
     expect(covers).toBe(1);
@@ -146,7 +153,7 @@ describe("discover job", () => {
     await runDiscover(db, src, NOW);
     const mail = renderIssueEmail((await loadIssue(db, "tok", NOW))!, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u" });
     expect(mail.html).toContain("New to you");
-    expect(mail.html).toContain("Because you play <b>Geese</b>. Start with this album.");
+    expect(mail.html).toContain("Because you play <b>Geese</b>. You've only played them 2 times: start with this album.");
     expect(mail.text).toContain("- First Pick: Debut (because you play Geese) https://www.deezer.com/album/1");
   });
 

@@ -7,7 +7,7 @@ import { setGoing } from "@/app/actions";
 import type { GigRow, Headline, ReleaseRow } from "@/lib/issue";
 import { emailConfigured } from "@/lib/email";
 import { loadIssue } from "@/lib/load-issue";
-import { listOf } from "@/lib/text";
+import { listOf, newPlays } from "@/lib/text";
 import { AutoRefresh } from "./auto-refresh";
 
 export const metadata: Metadata = { title: "Your issue · Beautiful Canoe", robots: { index: false } };
@@ -389,7 +389,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
         <section className="band" id="new-to-you">
           <div className="wrap">
             <h2>New to you</h2>
-            <p className="src intro">One artist a week you haven&apos;t played, chosen from the artists you have.</p>
+            <p className="src intro">One artist a week you&apos;ve hardly played, if at all, chosen from the artists you do.</p>
             <ul className="list">
               <li className="gap">
                 <Pic src={issue.newToYou.album.cover} alt={`${issue.newToYou.album.title} cover`} className="cover-art" />
@@ -399,7 +399,7 @@ async function IssueContent({ params, searchParams }: PageProps<"/issue/[token]"
                 </div>
                 <span className="hl">{issue.newToYou.album.title}</span>
                 <div className="plays">
-                  Because you play <b>{listOf(issue.newToYou.because)}</b>. Start with this album.
+                  Because you play <b>{listOf(issue.newToYou.because)}</b>. {newPlays(issue.newToYou.plays)}: start with this album.
                 </div>
                 <AcclaimedBy scores={issue.newToYou.album.scores} wikiUrl={issue.newToYou.album.wikiUrl} />
                 <span className="listen">

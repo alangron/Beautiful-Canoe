@@ -90,7 +90,7 @@ export async function loadIssue(db: AnyDb, token: string, now = new Date()): Pro
     homeGigs: homeGigRows,
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
-    discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
+    discovery: discovery && { artist: discovery.artist, because: discovery.because, plays: discovery.plays, album: discovery.album },
     rules: affiliateRules(),
     now,
   });

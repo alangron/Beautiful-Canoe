@@ -1,9 +1,9 @@
 import { isKidsOrXmas } from "./genre";
-import { albumKey } from "./lastfm";
+import { albumKey, type ArtistInfo } from "./lastfm";
 import { type IssueAlbum, notAnAlbum, startHere } from "./issue";
 
 /**
- * "New to you": one artist a week the reader has never played, chosen from Last.fm's similar artists.
+ * "New to you": one artist a week the reader has hardly played, if at all, chosen from Last.fm's similar artists.
  * An artist similar to several of the reader's favourites beats one that is close to a single favourite.
  */
 
@@ -11,20 +11,22 @@ import { type IssueAlbum, notAnAlbum, startHere } from "./issue";
 export const DISCOVER_TOP_ARTISTS = 100;
 /** Last.fm's long tail of faint matches says little, so weaker ones don't count. */
 export const DISCOVER_MIN_MATCH = 0.1;
-/** Only the best DISCOVER_SHORTLIST candidates have their listener numbers looked up. */
-export const DISCOVER_SHORTLIST = 15;
+/** Only the best DISCOVER_SHORTLIST candidates have their plays and listeners looked up. */
+export const DISCOVER_SHORTLIST = 40;
+/** This many plays or more and an artist isn't new to the reader. */
+export const DISCOVER_MAX_PLAYS = 10;
 /** Artists with more Last.fm listeners than this are marked down: the reader has probably heard of them. */
 export const DISCOVER_POPULAR = 500_000;
 
 export type SimilarArtist = { key: string; name?: string; match: number };
 export type Candidate = { key: string; name: string; score: number; because: string[] };
-export type Discovery = { artistKey: string; artist: string; because: string[]; album: IssueAlbum };
+export type Discovery = { artistKey: string; artist: string; because: string[]; plays: number; album: IssueAlbum };
 
-/** Every unplayed artist similar to the reader's top artists, best first, with the favourites that led to it. */
+/** Every artist similar to the reader's top artists, best first, with the favourites that led to it. */
 export function rankCandidates(opts: {
   /** The reader's artists, without any the kids' music filter hides. */
   top: { name: string; weight: number; similar: SimilarArtist[] }[];
-  /** Artist keys to leave out: anyone the reader has played, and past picks. */
+  /** Artist keys to leave out: anyone the reader is known to play, and past picks. */
   exclude: Set<string>;
 }): Candidate[] {
   const found = new Map<string, { name: string; score: number; from: { name: string; score: number }[] }>();
@@ -62,13 +64,13 @@ export function startingAlbum(albums: IssueAlbum[]): IssueAlbum | undefined {
 
 /**
  * The week's pick. Only candidates with a well-reviewed album count, so there is always an obvious place to start.
- * `info` gives a candidate's Last.fm listeners and tags; one it can't find is passed over.
+ * `info` gives a candidate's Last.fm listeners, tags and the reader's exact plays; one it can't find is passed over.
  */
 export async function chooseDiscovery(opts: {
   candidates: Candidate[];
   albums: IssueAlbum[];
   hideKids: boolean;
-  info: (name: string) => Promise<{ listeners: number; tags: string[] } | null>;
+  info: (name: string) => Promise<ArtistInfo | null>;
 }): Promise<Discovery | null> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
@@ -81,10 +83,10 @@ export async function chooseDiscovery(opts: {
     // Already beaten: listener numbers can only lower a score, and the rest of the list scores no higher.
     if (best && c.score <= best.score) break;
     const info = await opts.info(c.name);
-    if (!info || (opts.hideKids && isKidsOrXmas(c.name, info.tags))) continue;
+    if (!info || info.plays >= DISCOVER_MAX_PLAYS || (opts.hideKids && isKidsOrXmas(c.name, info.tags))) continue;
     const score = c.score * popularityFactor(info.listeners);
     if (!best || score > best.score) {
-      best = { score, pick: { artistKey: c.key, artist: c.name, because: c.because, album: { ...album, key: albumKey(c.name, album.title) } } };
+      best = { score, pick: { artistKey: c.key, artist: c.name, because: c.because, plays: info.plays, album: { ...album, key: albumKey(c.name, album.title) } } };
     }
   }
   return best?.pick ?? null;

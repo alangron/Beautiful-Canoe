@@ -4,6 +4,7 @@ CREATE TABLE "reader_discoveries" (
 	"artist_key" text NOT NULL,
 	"artist" text NOT NULL,
 	"because" jsonb NOT NULL,
+	"plays" integer NOT NULL,
 	"album" jsonb NOT NULL,
 	CONSTRAINT "reader_discoveries_reader_id_week_pk" PRIMARY KEY("reader_id","week")
 );

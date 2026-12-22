@@ -73,6 +73,8 @@ export const readerDiscoveries = pgTable(
     artist: text("artist").notNull(),
     /** The reader's own artists that led to this one, strongest first. */
     because: jsonb("because").$type<string[]>().notNull(),
+    /** The reader's all-time plays of the artist when picked. */
+    plays: integer("plays").notNull(),
     /** The acclaimed album to start with. */
     album: jsonb("album")
       .$type<{ title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null }>()

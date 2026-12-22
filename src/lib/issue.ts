@@ -80,17 +80,21 @@ export type LikePick = {
   deezerUrl: string;
   spotifyUrl: string;
 };
-/** "New to you": this week's artist the reader has never played, with an acclaimed album to start with. */
+/** "New to you": this week's artist the reader has hardly played, if at all, with an acclaimed album to start with. */
 export type NewToYou = {
   artist: string;
   /** Up to three of the reader's own artists that led to this one, strongest first. */
   because: string[];
+  /** The reader's all-time plays of the artist when picked (under 10). */
+  plays: number;
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
 };
 /** A saved weekly pick, as chosen by the discover job. */
 export type IssueDiscovery = {
   artist: string;
   because: string[];
+  /** The reader's all-time plays of the artist when picked (under 10). */
+  plays: number;
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null };
 };
 export type IssueGig = {

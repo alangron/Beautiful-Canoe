@@ -1,5 +1,5 @@
 {
-  "id": "3c32df23-e7b5-4171-a200-fc3fa31fcd7c",
+  "id": "a077e1ad-c089-4f2b-8b14-4a3b268daa9a",
   "prevId": "58d819cd-057c-49a7-a715-03a5db49cb0b",
   "version": "7",
   "dialect": "postgresql",
@@ -634,6 +634,12 @@
         "because": {
           "name": "because",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plays": {
+          "name": "plays",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true
         },

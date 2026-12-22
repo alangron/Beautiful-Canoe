@@ -21,3 +21,8 @@ export function escapeRegExp(s: string): string {
 export function listOf(names: string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/** The play count shown with a "New to you" pick. */
+export function newPlays(n: number): string {
+  return n === 0 ? "You've never played them" : `You've only played them ${n === 1 ? "once" : `${n} times`}`;
+}

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
+import { chooseDiscovery, DISCOVER_MAX_PLAYS, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
 import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
@@ -75,18 +75,12 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
     }
   }
 
-  if (!src.artistInfo) return report;
-  // Readers often share candidates, so each artist is asked about once a run.
-  const asked = new Map<string, Promise<{ listeners: number; tags: string[] } | null>>();
-  const info = (name: string) => {
-    let p = asked.get(name);
-    if (!p) asked.set(name, (p = src.artistInfo!(name)));
-    return p;
-  };
+  const { artistInfo } = src;
+  if (!artistInfo) return report;
   const week = issueSaturday(now).toISOString().slice(0, 10);
   const hasPick = db.select({ id: readerDiscoveries.readerId }).from(readerDiscoveries).where(eq(readerDiscoveries.week, week));
   const waiting = await db
-    .select({ id: readers.id, hideKids: readers.hideKids })
+    .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
     .where(sql`${readers.id} not in ${hasPick}`);
   for (const r of waiting) {
@@ -99,7 +93,13 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       if (!mine.length) continue;
       const rows = await db.select().from(artists).where(inArray(artists.key, mine.map((m) => m.artistKey)));
       const byKey = new Map(rows.map((a) => [a.key, a]));
-      const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
+      // Album plays rule out most known artists; the exact count is checked for those that are left.
+      const played = await db
+        .select({ key: readerAlbums.artistKey })
+        .from(readerAlbums)
+        .where(eq(readerAlbums.readerId, r.id))
+        .groupBy(readerAlbums.artistKey)
+        .having(sql`sum(${readerAlbums.plays}) >= ${DISCOVER_MAX_PLAYS}`);
       const past = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
       const candidates = rankCandidates({
         top: mine.flatMap((m) => {
@@ -112,7 +112,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         candidates,
         albums: await acclaimedAlbums(db, candidates.map((c) => c.key)),
         hideKids: r.hideKids,
-        info,
+        info: (name) => artistInfo(name, r.user),
       });
       if (!pick) {
         report.noPick++;
@@ -121,7 +121,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       const { title, year, scores, wikiUrl } = pick.album;
       await db
         .insert(readerDiscoveries)
-        .values({ readerId: r.id, week, artistKey: pick.artistKey, artist: pick.artist, because: pick.because, album: { title, year, scores, wikiUrl } })
+        .values({ readerId: r.id, week, artistKey: pick.artistKey, artist: pick.artist, because: pick.because, plays: pick.plays, album: { title, year, scores, wikiUrl } })
         .onConflictDoNothing();
       report.picked++;
       // The extra job finds covers for everything else, but it has already run by now.
