@@ -2,6 +2,7 @@ import { type City, cityByKey, matchCity } from "./cities";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { artistKey } from "./text";
 import { type AffiliateRule, ticketLink } from "./tickets";
+import { buildHomework, type Starter, type Homework } from "./homework";
 
 export type IssueReader = {
   homeCity: string;
@@ -22,6 +23,9 @@ export type IssueArtist = {
   gigsAt?: Date | null;
   /** Last.fm's similar artists (keys, 0–1 match), for "If you like X". */
   similar?: { key: string; name?: string; match: number }[];
+  /** Albums to start with, for "Do your homework". startersAt null = not looked up yet. */
+  starters?: Starter[];
+  startersAt?: Date | null;
 };
 export type IssueArticle = {
   url: string;
@@ -105,6 +109,9 @@ export type IssueGig = {
   ticketUrl: string | null;
   soldOut: boolean;
   firstSeenAt: Date;
+  eventName?: string | null;
+  /** When the reader said they're going. */
+  markedAt?: Date | null;
 };
 
 export type IssueReaderAlbum = { albumKey: string; artistKey: string; title: string; plays: number; recentPlays?: number; artistName?: string | null };
@@ -240,6 +247,8 @@ export type Issue = {
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
   yourTickets: GigRow[];
+  /** Albums to play before the gigs they're going to soon. */
+  homework: Homework[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
   /** building: a new reader's first issue is still being put together (never emailed, not every artist looked up yet). */
   progress: { checked: number; total: number; building: boolean };
@@ -284,7 +293,7 @@ export function coverKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(title.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "))}`;
 }
 
-/** Every album an issue shows with a listen link: out now, radar, gaps and picks. */
+/** Every album an issue shows with a listen link. */
 export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
   return [
     ...issue.outNow.map((r) => ({ artist: r.artist, title: r.title })),
@@ -292,6 +301,7 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
     ...issue.gaps.map((g) => ({ artist: g.artist, title: g.title })),
     ...issue.picks.map((p) => ({ artist: p.artist, title: p.album.title })),
     ...issue.rediscover.map((r) => ({ artist: r.artist, title: r.title })),
+    ...issue.homework.flatMap((w) => w.acts.map((a) => ({ artist: a.artist, title: a.album.title }))),
     ...(issue.newToYou ? [{ artist: issue.newToYou.artist, title: issue.newToYou.album.title }] : []),
     // "If you like" acts link their artist page (empty title).
     ...issue.likePicks.map((p) => ({ artist: p.artist, title: "" })),
@@ -310,6 +320,10 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
     likePicks: issue.likePicks.map((p) => ({ ...p, deezerUrl: covers.get(coverKey(p.artist, ""))?.deezerUrl ?? p.deezerUrl })),
+    homework: issue.homework.map((w) => ({
+      ...w,
+      acts: w.acts.map((a) => ({ ...a, album: { ...a.album, ...albumLinks(covers, a.artist, a.album.title) } })),
+    })),
     newToYou: issue.newToYou && {
       ...issue.newToYou,
       album: { ...issue.newToYou.album, ...albumLinks(covers, issue.newToYou.artist, issue.newToYou.album.title) },
@@ -628,6 +642,16 @@ export function buildIssue(input: {
     newToYou: d ? { ...d, album: { ...d.album, ...albumLinks(input.covers, d.artist, d.album.title) } } : null,
     rediscover,
     yourTickets,
+    homework: buildHomework({
+      goingGigs: input.goingGigs ?? [],
+      artists: new Map([...(input.pickArtists ?? []), ...input.artists].map((a) => [a.key, a])),
+      weight,
+      readerAlbums: input.readerAlbums ?? [],
+      albums: input.albums ?? [],
+      hideKids: reader.hideKids,
+      covers: input.covers,
+      now,
+    }),
     outNow,
     radar,
     watch,

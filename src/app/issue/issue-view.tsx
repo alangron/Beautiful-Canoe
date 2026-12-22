@@ -304,6 +304,11 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
                   </li>
                 ))}
               </ul>
+              {issue.homework.length > 0 && (
+                <p className="hint">
+                  <a href="#homework">Albums to play before you go ↓</a>
+                </p>
+              )}
             </aside>
           )}
         </div>
@@ -354,12 +359,6 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
                     <RecommendationItem key={`${r.artist}-${r.title}`} r={r} token={token} />
                   ))}
                 </ul>}
-                {g.notes.map((n) => (
-                  <details key={n.summary} className="artists">
-                    <summary>{n.summary}</summary>
-                    <p className="off">{n.text}</p>
-                  </details>
-                ))}
                 {g.more.length > 0 && (
                   <details className="artists">
                     <summary>{g.more.length} more</summary>
@@ -370,6 +369,12 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
                     </ul>
                   </details>
                 )}
+                {g.notes.map((n) => (
+                  <details key={n.summary} className="artists">
+                    <summary>{n.summary}</summary>
+                    <p className="off">{n.text}</p>
+                  </details>
+                ))}
               </div>
             ))}
           </div>

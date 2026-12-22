@@ -80,6 +80,7 @@ export function matchSkiddle(events: SkiddleEvent[], followed: Map<string, strin
         lat: num(e.venue.latitude),
         lon: num(e.venue.longitude),
         lineup: acts.filter((a) => artistKey(a) !== key),
+        eventName: e.eventname?.trim() || null,
         ticketUrl: e.link ?? null,
         soldOut: false,
         source: "skiddle",

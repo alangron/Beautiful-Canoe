@@ -4,7 +4,7 @@ import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
 import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
-import { type DeezerAlbum, deezerAlbum } from "@/lib/deezer";
+import { type DeezerAlbum, deezerAlbum, type DeezerStarter, deezerStarters } from "@/lib/deezer";
 import { coverKey, shownAlbums } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
 import { artistKey } from "@/lib/text";
@@ -19,6 +19,7 @@ import {
   artistInfo,
   artistTags,
   artistTopAlbums,
+  LastfmError,
   readerTopArtists,
   similarArtists,
   userTopAlbums,
@@ -67,6 +68,8 @@ export type Sources = {
   similar?: (name: string) => Promise<{ name: string; match: number }[]>;
   /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
   artistInfo?: (name: string, user: string) => Promise<ArtistInfo | null>;
+  /** An act's albums to start with, and their covers, for "Do your homework". Optional (Last.fm and Deezer). */
+  starters?: (name: string) => Promise<DeezerStarter[]>;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -108,6 +111,14 @@ export const liveSources: Sources = {
   similar: (name) => similarArtists(name),
   artistInfo: (name, user) => artistInfo(name, user),
   artistAlbums: (name) => artistTopAlbums(name),
+  starters: async (name) => {
+    const popular = await artistTopAlbums(name).catch((e) => {
+      if (e instanceof LastfmError && e.code === 6) return []; // an act Last.fm doesn't know
+      throw e;
+    });
+    await sleep(150);
+    return popular.length ? deezerStarters(name, popular) : [];
+  },
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.
   releases: async (name, from, to) => {
@@ -186,7 +197,9 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
         target: gigs.id,
         set: {
           venue: g.venue,
-          lineup: g.lineup,
+          // Sources differ in how much of the bill they list, so the fuller one wins.
+          lineup: sql`case when jsonb_array_length(excluded.lineup) >= jsonb_array_length(${gigs.lineup}) then excluded.lineup else ${gigs.lineup} end`,
+          eventName: sql`coalesce(excluded.event_name, ${gigs.eventName})`,
           ticketUrl: sql`coalesce(${gigs.ticketUrl}, excluded.ticket_url)`,
           soldOut: g.soldOut,
           seenAt,
@@ -446,7 +459,7 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
     const id = gigId(g);
     const cur = byId.get(id);
     if (!cur) byId.set(id, g);
-    else byId.set(id, { ...cur, ticketUrl: cur.ticketUrl ?? g.ticketUrl, soldOut: cur.soldOut || g.soldOut, lat: cur.lat ?? g.lat, lon: cur.lon ?? g.lon });
+    else byId.set(id, { ...cur, lineup: g.lineup.length > cur.lineup.length ? g.lineup : cur.lineup, eventName: cur.eventName ?? g.eventName, ticketUrl: cur.ticketUrl ?? g.ticketUrl, soldOut: cur.soldOut || g.soldOut, lat: cur.lat ?? g.lat, lon: cur.lon ?? g.lon });
   }
   return [...byId.values()];
 }

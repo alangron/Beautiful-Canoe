@@ -4,7 +4,9 @@ import { cityByKey } from "./cities";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
+import { artistKey } from "./text";
 import { affiliateRules } from "./tickets";
+import { HOMEWORK_FESTIVAL_DAYS } from "./homework";
 
 const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
@@ -79,9 +81,13 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
       : Promise.resolve([]),
   ]);
   // Gigs the reader marked "I'm going", whoever is playing.
-  const goingIds = shared ? [] : (await db.select({ id: readerGigs.gigId }).from(readerGigs).where(eq(readerGigs.readerId, reader.id))).map((r) => r.id);
-  const goingRows = goingIds.length ? await db.select().from(gigs).where(inArray(gigs.id, goingIds)) : [];
-  const pickKeys = [...new Set([...homeGigRows, ...goingRows].map((g) => g.artistKey))].filter((k) => !keys.includes(k));
+  const goingRows = (
+    shared ? [] : await db.select({ gig: gigs, markedAt: readerGigs.createdAt }).from(readerGigs).innerJoin(gigs, eq(readerGigs.gigId, gigs.id)).where(eq(readerGigs.readerId, reader.id))
+  ).map((r) => ({ ...r.gig, markedAt: r.markedAt }));
+  // Everyone else on those bills, for "Do your homework", once the gig is close enough to show.
+  const homeworkUntil = isoDay(now.getTime() + HOMEWORK_FESTIVAL_DAYS * DAY);
+  const billKeys = goingRows.filter((g) => g.date <= homeworkUntil).flatMap((g) => g.lineup.map(artistKey));
+  const pickKeys = [...new Set([...[...homeGigRows, ...goingRows].map((g) => g.artistKey), ...billKeys])].filter((k) => k && !keys.includes(k));
   const allKeys = [...keys, ...pickKeys];
   const pickArtistRows = pickKeys.length ? await db.select().from(artists).where(inArray(artists.key, pickKeys)) : [];
   const albumRows = await acclaimedAlbums(db, allKeys);
