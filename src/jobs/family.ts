@@ -10,8 +10,8 @@ const DAY = 86_400_000;
 export const FAMILY_BUDGET_MS = 270_000;
 /** Band memberships rarely change, so each artist is looked up again after this many days. */
 const REFRESH_DAYS = 180;
-/** Links saved before they were limited to people who shaped the band: not used, and looked up again. */
-export const BEFORE_CORE_RULE = sql`(jsonb_array_length(${artistFamilies.links}) > 0 and ${artistFamilies.links}->0->'people'->0->>'core' is null)`;
+/** Links saved before they were limited to people who shaped the band, looked up again (until then the discover job checks them). */
+const BEFORE_CORE_RULE = sql`(jsonb_array_length(${artistFamilies.links}) > 0 and ${artistFamilies.links}->0->'people'->0->>'core' is null)`;
 /** Albums tried when working out which artist of that name readers play. */
 const ALBUMS_TRIED = 3;
 

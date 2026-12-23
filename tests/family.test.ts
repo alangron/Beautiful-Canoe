@@ -134,14 +134,14 @@ describe("who shaped a band", () => {
 describe("choosing", () => {
   const info = async () => ({ listeners: 1, tags: [], plays: 0 });
   it("takes each artist's turn before anyone's second, and gives recently used artists a rest", async () => {
-    const top = [{ name: "Fave", weight: 3, links: [link("One"), link("Two")] }, { name: "Other", weight: 1, links: [link("Three")] }];
+    const top = [{ name: "Fave", mbid: "mb-fave", weight: 3, links: [link("One"), link("Two")] }, { name: "Other", mbid: "mb-other", weight: 1, links: [link("Three")] }];
     const candidates = rankFamily({ top, exclude: new Set(), used: [] });
     const picks = await chooseFamily({ candidates, albums: ["One", "Two", "Three"].map((n) => album(n)), hideKids: true, info, madeBy: async () => true, core: everyone });
     expect(picks.map((p) => p.artist)).toEqual(["One", "Three", "Two"]);
     expect(rankFamily({ top, exclude: new Set(["one"]), used: ["Fave", "Fave"] }).map((c) => c.link.name)).toEqual(["Three", "Two"]);
   });
   it("skips acts already played, unreviewed, or whose album is by a namesake", async () => {
-    const candidates = rankFamily({ top: [{ name: "Fave", weight: 1, links: ["Played", "Unreviewed", "Namesake", "Right"].map((n) => link(n)) }], exclude: new Set(), used: [] });
+    const candidates = rankFamily({ top: [{ name: "Fave", mbid: "mb-fave", weight: 1, links: ["Played", "Unreviewed", "Namesake", "Right"].map((n) => link(n)) }], exclude: new Set(), used: [] });
     const picks = await chooseFamily({
       candidates,
       albums: ["Played", "Namesake", "Right"].map((n) => album(n)),
@@ -156,7 +156,7 @@ describe("choosing", () => {
 
 it("only recommends an act if the person linking it shaped that one too", async () => {
   const people = [person("Pat"), person("Guest")];
-  const candidates = rankFamily({ top: [{ name: "Fave", weight: 1, links: [link("Toured", [person("Guest")]), link("Right", people)] }], exclude: new Set(), used: [] });
+  const candidates = rankFamily({ top: [{ name: "Fave", mbid: "mb-fave", weight: 1, links: [link("Toured", [person("Guest")]), link("Right", people)] }], exclude: new Set(), used: [] });
   const picks = await chooseFamily({
     candidates, albums: ["Toured", "Right"].map((n) => album(n)), hideKids: true, info: async () => ({ listeners: 1, tags: [], plays: 0 }), madeBy: async () => true, core: everyone,
   });
@@ -214,18 +214,30 @@ describe("family jobs", () => {
     expect((await loadIssue(db, "tok", next))!.familyTree).toEqual([]);
   });
 
-  it("looks up links from before the rule again, and replaces this week's picks made from them", async () => {
+  it("checks links from before the rule itself, and replaces this week's picks made from them", async () => {
     const [r] = await db.select().from(schema.readers);
     const old = [{ ...person("Paul"), core: undefined }];
     await db.insert(schema.artistFamilies).values({ artistKey: "converge", mbid: "mb-converge", links: [link("Sparta", old)], checkedAt: NOW });
     await db.insert(schema.albums).values(album("Sparta"));
     await db.insert(schema.readerFamilyPicks).values({ readerId: r.id, week: "2026-12-05", artistKey: "sparta", position: 0, artist: "Sparta", mbid: "x", fromArtist: "Converge", people: old, album: { title: "Debut", year: 2020, scores: [], wikiUrl: null } });
-    // Nothing checked under the new rule yet, so the old pick stays for now.
+    // Paul didn't shape Converge, and there is nothing else to pick yet, so the old pick stays for now.
     expect(await runDiscover(db, src, NOW)).toMatchObject({ family: 0, errors: [] });
     expect((await loadIssue(db, "tok", NOW))!.familyTree.map((p) => p.artist)).toEqual(["Sparta"]);
-    expect(await runFamily(db, src, NOW)).toMatchObject({ checked: 2, left: 0 });
+    // One discover run is enough: old links to someone who did are picked without another family run.
+    const links = [link("Sparta", old), link("Mutoid Man", [{ ...person("Ben Koller"), core: undefined }])];
+    await db.update(schema.artistFamilies).set({ links });
     expect(await runDiscover(db, src, NOW)).toMatchObject({ family: 1, errors: [] });
     expect((await loadIssue(db, "tok", NOW))!.familyTree.map((p) => p.artist)).toEqual(["Mutoid Man"]);
+    expect(await runFamily(db, src, NOW)).toMatchObject({ checked: 2, left: 0 });
+  });
+
+  it("carries on past a failed lookup, but gives up when MusicBrainz is down", async () => {
+    await runFamily(db, src, NOW);
+    let calls = 0;
+    const flaky = { ...src, similar: undefined, bandCore: async () => { if (++calls === 1) throw new Error("MusicBrainz 503"); return everyone(); } } as Sources;
+    const report = await runDiscover(db, flaky, NOW);
+    expect(report.family).toBe(1);
+    expect(report.errors).toEqual(["family tree lookup: MusicBrainz 503"]);
   });
 });
 
