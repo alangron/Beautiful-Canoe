@@ -27,7 +27,7 @@ import {
   type WeightedArtist,
 } from "@/lib/lastfm";
 import type { FamilyLink } from "@/lib/family";
-import { albumIsBy, artistFamily, artistReleases, type FoundRelease } from "@/lib/musicbrainz";
+import { albumIsBy, artistFamily, bandCore, artistReleases, type FoundRelease } from "@/lib/musicbrainz";
 import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,6 +74,8 @@ export type Sources = {
   family?: (name: string, albums: string[], until: number) => Promise<{ mbid: string; links: FamilyLink[] } | null>;
   /** Whether an album is by exactly this MusicBrainz artist, for "Family tree". Optional (MusicBrainz). */
   albumIsBy?: (mbid: string, title: string) => Promise<boolean>;
+  /** The people who shaped a band, by MusicBrainz id, for "Family tree". Optional (MusicBrainz). */
+  bandCore?: (mbid: string) => Promise<Set<string>>;
   /** An act's albums to start with, and their covers, for "Do your homework". Optional (Last.fm and Deezer). */
   starters?: (name: string) => Promise<DeezerStarter[]>;
 };
@@ -135,6 +137,10 @@ export const liveSources: Sources = {
   albumIsBy: async (mbid, title) => {
     await sleep(1100);
     return albumIsBy(mbid, title);
+  },
+  bandCore: async (mbid) => {
+    await sleep(1100);
+    return bandCore(mbid);
   },
 };
 

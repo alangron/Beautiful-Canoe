@@ -18,7 +18,15 @@ export type Part = {
   instruments?: string[];
 };
 /** Someone who links the reader's artist (`from`) to the other act (`to`). */
-export type Relative = { name: string; mbid: string; dead?: boolean; from: Part; to: Part };
+export type Relative = {
+  name: string;
+  mbid: string;
+  dead?: boolean;
+  /** Set once checked as someone who shaped the reader's band. Missing on links saved before that rule. */
+  core?: boolean;
+  from: Part;
+  to: Part;
+};
 /** An act linked to one of the reader's artists, and everyone they have in common. */
 export type FamilyLink = { key: string; name: string; mbid: string; people: Relative[] };
 
@@ -64,6 +72,7 @@ export function rankFamily(opts: {
  * The week's picks: the best candidates with a well-reviewed album that the reader has never played,
  * each from a different one of their artists where possible.
  * Reviews are matched by name, so `madeBy` confirms the album really is by this act and not a namesake.
+ * `core` gives the people who shaped a band: whoever links the two must be one of them in the recommended act too.
  */
 export async function chooseFamily(opts: {
   candidates: FamilyCandidate[];
@@ -71,6 +80,7 @@ export async function chooseFamily(opts: {
   hideKids: boolean;
   info: (name: string) => Promise<ArtistInfo | null>;
   madeBy: (mbid: string, title: string) => Promise<boolean>;
+  core: (mbid: string) => Promise<Set<string>>;
 }): Promise<FamilyPick[]> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
@@ -94,13 +104,16 @@ export async function chooseFamily(opts: {
     if (!info || info.plays !== 0 || (opts.hideKids && isKidsOrXmas(link.name, info.tags))) continue;
     const acts = await Promise.all(jointActs(link.name).map(opts.info));
     if (acts.some((a) => a && a.plays !== 0)) continue;
-    if (!(await opts.madeBy(link.mbid, album.title))) continue;
+    const inBand = (p: Relative) => p.to.as === "member" || p.to.as === "collaborator";
+    const core = link.people.some(inBand) ? await opts.core(link.mbid) : new Set<string>();
+    const people = link.people.filter((p) => !inBand(p) || core.has(p.mbid));
+    if (!people.length || !(await opts.madeBy(link.mbid, album.title))) continue;
     picks.push({
       artistKey: link.key,
       artist: link.name,
       mbid: link.mbid,
       from,
-      people: link.people,
+      people,
       album: { ...album, key: albumKey(link.name, album.title) },
     });
   }
