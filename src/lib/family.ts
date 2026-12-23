@@ -83,6 +83,8 @@ export async function chooseFamily(opts: {
   madeBy: (mbid: string, title: string) => Promise<boolean>;
   core: (mbid: string) => Promise<Set<string>>;
   stop?: () => boolean;
+  /** Picks wanted: fewer than a full week when topping one up. */
+  want?: number;
 }): Promise<FamilyPick[]> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
@@ -99,7 +101,7 @@ export async function chooseFamily(opts: {
     shortlist
       .filter((r) => !seen.has(r.link.mbid) && !picks.some((p) => p.artistKey === r.link.key))
       .sort((a, b) => Number(picks.some((p) => p.from === a.from)) - Number(picks.some((p) => p.from === b.from)))[0];
-  for (let r = next(); r && picks.length < FAMILY_PER_ISSUE && !opts.stop?.(); r = next()) {
+  for (let r = next(); r && picks.length < (opts.want ?? FAMILY_PER_ISSUE) && !opts.stop?.(); r = next()) {
     const { link, from, fromMbid, album } = r;
     seen.add(link.mbid);
     const info = await opts.info(link.name);

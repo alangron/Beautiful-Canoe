@@ -1,11 +1,12 @@
-import { and, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
-import { chooseFamily, rankFamily } from "@/lib/family";
+import { chooseFamily, FAMILY_PER_ISSUE, rankFamily } from "@/lib/family";
 import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
 import { artistKey } from "@/lib/text";
+import { reviewFamily } from "./family";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
 const { readers, readerArtists, readerAlbums, readerDiscoveries, readerFamilyPicks, artistFamilies, artists, covers } = schema;
@@ -28,7 +29,7 @@ export const DISCOVER_BUDGET_MS = 240_000;
  * Its own job, so Last.fm lookups don't compete for time with MusicBrainz in the extra job.
  */
 export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = new Date(), budgetMs = DISCOVER_BUDGET_MS) {
-  const report = { similar: 0, picked: 0, noPick: 0, family: 0, errors: [] as string[] };
+  const report = { similar: 0, picked: 0, noPick: 0, family: 0, familyReviewed: 0, errors: [] as string[] };
   const started = Date.now();
   // The first step gets at most half the time, so a backlog of lookups can't stop readers getting a pick.
   const spent = (share: number) => Date.now() - started >= budgetMs * share;
@@ -149,11 +150,13 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
   const { albumIsBy, bandCore } = src;
   if (!albumIsBy || !bandCore) return report;
   // Picks from before links were limited to people who shaped the band are replaced once there are new ones.
-  const coreOnly = sql<boolean>`${readerFamilyPicks.people}->0->>'core' is not null`;
+  const coreOnly = sql<boolean>`(${readerFamilyPicks.people}->0->>'core' is not null)`;
   const hasFamily = db
     .select({ id: readerFamilyPicks.readerId })
     .from(readerFamilyPicks)
-    .where(and(eq(readerFamilyPicks.week, week), coreOnly));
+    .where(and(eq(readerFamilyPicks.week, week), coreOnly))
+    .groupBy(readerFamilyPicks.readerId)
+    .having(sql`count(*) >= ${FAMILY_PER_ISSUE}`);
   const noFamily = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
@@ -189,7 +192,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
       const discovered = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
       const past = await db
-        .select({ key: readerFamilyPicks.artistKey, from: readerFamilyPicks.fromArtist })
+        .select({ key: readerFamilyPicks.artistKey, from: readerFamilyPicks.fromArtist, week: readerFamilyPicks.week, position: readerFamilyPicks.position })
         .from(readerFamilyPicks)
         .where(and(eq(readerFamilyPicks.readerId, r.id), or(ne(readerFamilyPicks.week, week), coreOnly)));
       const candidates = rankFamily({
@@ -200,11 +203,24 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         exclude: new Set([...mine.map((m) => m.artistKey), ...[...played, ...discovered, ...past].map((p) => p.key)]),
         used: past.map((p) => p.from),
       });
+      // A short week is topped up on later nights, as more bands and reviews have been looked up.
+      const thisWeek = past.filter((p) => p.week === week);
+      const nextPosition = Math.max(-1, ...thisWeek.map((p) => p.position)) + 1;
+      const candidateKeys = candidates.map((c) => c.link.key);
+      const info = (name: string) => artistInfo(name, r.user);
+      report.familyReviewed += await reviewFamily(db, src, candidates, {
+        reviewed: new Set((await acclaimedAlbums(db, candidateKeys)).map((a) => a.artistKey)),
+        info,
+        stop: () => spent(0.7),
+        errors: report.errors,
+        now,
+      });
       const picks = await chooseFamily({
         candidates,
-        albums: await acclaimedAlbums(db, candidates.map((c) => c.link.key)),
+        albums: await acclaimedAlbums(db, candidateKeys),
+        want: FAMILY_PER_ISSUE - thisWeek.length,
         hideKids: r.hideKids,
-        info: (name) => artistInfo(name, r.user),
+        info,
         madeBy: (mbid, title) => patiently(() => albumIsBy(mbid, title), false),
         core: async (mbid) => {
           const known = cores.get(mbid);
@@ -215,12 +231,12 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         },
         stop: () => spent(1),
       });
-      if (picks.length) await db.delete(readerFamilyPicks).where(and(eq(readerFamilyPicks.readerId, r.id), eq(readerFamilyPicks.week, week)));
-      for (const [position, p] of picks.entries()) {
+      if (picks.length) await db.delete(readerFamilyPicks).where(and(eq(readerFamilyPicks.readerId, r.id), eq(readerFamilyPicks.week, week), not(coreOnly)));
+      for (const [i, p] of picks.entries()) {
         const { title, year, scores, wikiUrl } = p.album;
         await db
           .insert(readerFamilyPicks)
-          .values({ readerId: r.id, week, position, artistKey: p.artistKey, artist: p.artist, mbid: p.mbid, fromArtist: p.from, people: p.people, album: { title, year, scores, wikiUrl } })
+          .values({ readerId: r.id, week, position: nextPosition + i, artistKey: p.artistKey, artist: p.artist, mbid: p.mbid, fromArtist: p.from, people: p.people, album: { title, year, scores, wikiUrl } })
           .onConflictDoNothing();
         report.family++;
         await saveCover(p.artist, title);
