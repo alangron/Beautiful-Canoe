@@ -1,3 +1,4 @@
+import { type Homework, HOMEWORK_TITLE, homeworkAnchor, homeworkItems, homeworkOthers } from "@/lib/homework";
 import type { ReactNode } from "react";
 import { setGoing } from "@/app/actions";
 import type { GigRow, Headline, Issue, ReleaseRow } from "@/lib/issue";
@@ -184,6 +185,32 @@ function RecommendationItem({ r, token }: { r: RecItem; token?: string }) {
   );
 }
 
+/** A gig's albums, folded under it in Your tickets. The id is inside, so a link from the email opens the fold. */
+function HomeworkFold({ h }: { h: Homework }) {
+  const others = homeworkOthers(h);
+  return (
+    <details className="artists homework">
+      <summary>
+        {HOMEWORK_TITLE}
+        {h.acts.length > 0 && ` (${h.acts.length} ${h.acts.length === 1 ? "album" : "albums"})`}
+      </summary>
+      <div id={homeworkAnchor(h)}>
+        {h.festival && h.acts.length > 0 && (
+          <p className="hint">
+            Picked for you from {h.title}.{h.moreToCome && " Different acts next Saturday."}
+          </p>
+        )}
+        <ul className="list">
+          {homeworkItems(h).map((r) => (
+            <RecommendationItem key={r.artist} r={r} />
+          ))}
+        </ul>
+        {others && <p className="off">{others}</p>}
+      </div>
+    </details>
+  );
+}
+
 function GigTable({ rows, empty, token }: { rows: GigRow[]; empty: string; token?: string }) {
   if (!rows.length) return <p className="off">{empty}</p>;
   return (
@@ -301,14 +328,14 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
                     <span>
                       <b>{t.artist}</b> · {t.venue}, {t.city}
                     </span>
+                    {issue.homework
+                      .filter((h) => h.gigIds[0] === t.id)
+                      .map((h) => (
+                        <HomeworkFold key={h.id} h={h} />
+                      ))}
                   </li>
                 ))}
               </ul>
-              {issue.homework.length > 0 && (
-                <p className="hint">
-                  <a href="#homework">Albums to play before you go ↓</a>
-                </p>
-              )}
             </aside>
           )}
         </div>

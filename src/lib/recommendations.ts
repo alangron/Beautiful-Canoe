@@ -1,5 +1,4 @@
 import { connection } from "./family";
-import { HOMEWORK_TITLE, homeworkOthers, homeworkReason } from "./homework";
 import type { Issue } from "./issue";
 import { escapeRegExp, listOf } from "./text";
 
@@ -46,31 +45,6 @@ const gigDay = (iso: string) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const times = (n: number) => `${n} ${n === 1 ? "time" : "times"}`;
 const plays = (n: number) => `${n} ${n === 1 ? "play" : "plays"}`;
-
-/** Albums by the acts on bills the reader is going to soon, soonest event first. */
-function homework(issue: Issue): RecDraft {
-  const dates = (h: Issue["homework"][number]) => (h.endDate > h.date ? `${gigDay(h.date)} to ${gigDay(h.endDate)}` : gigDay(h.date));
-  const shortlist = issue.homework.some((h) => h.moreToCome);
-  return {
-    id: "homework",
-    title: HOMEWORK_TITLE,
-    intro: `Albums to play before the gigs you're going to, by the acts on the bill.${shortlist ? " For a festival, you get a few acts picked for you each week." : ""}`,
-    items: issue.homework.flatMap((h) =>
-      h.acts.map((a) => ({
-        ...a.album,
-        artist: a.artist,
-        when: a.artist === h.title ? `${dates(h)} · ${h.venue}` : `${h.title} · ${dates(h)}`,
-        title: `${a.album.title}${a.album.year ? ` (${a.album.year})` : ""}`,
-        why: [homeworkReason(a)],
-      })),
-    ),
-    keepRest: true,
-    notes: issue.homework.flatMap((h) => {
-      const label = homeworkOthers(h);
-      return label ? [{ summary: `${h.title}: ${label}`, text: h.others.join(" · ") }] : [];
-    }),
-  };
-}
 
 function newToYou({ newToYou: n }: Issue): RecDraft {
   return {
@@ -167,7 +141,7 @@ function ifYouLike(issue: Issue): RecDraft {
 }
 
 /** Every subsection, in the order they appear. To add one, write a builder and put it in this list. */
-const BUILDERS: ((issue: Issue) => RecDraft)[] = [homework, newToYou, familyTree, gaps, rediscover, hometownPicks, ifYouLike];
+const BUILDERS: ((issue: Issue) => RecDraft)[] = [newToYou, familyTree, gaps, rediscover, hometownPicks, ifYouLike];
 
 /** The Recommendations section: each subsection that has something to show this week. */
 export function recommendations(issue: Issue): RecGroup[] {
