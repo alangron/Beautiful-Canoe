@@ -35,7 +35,7 @@ export const FAMILY_PER_ISSUE = 3;
 /** Only the best FAMILY_SHORTLIST candidates with a well-reviewed album are checked for plays and identity. */
 export const FAMILY_SHORTLIST = 40;
 
-export type FamilyCandidate = { link: FamilyLink; from: string; score: number };
+export type FamilyCandidate = { link: FamilyLink; from: string; /** MusicBrainz id of `from`. */ fromMbid: string | null; score: number };
 export type FamilyPick = {
   artistKey: string;
   artist: string;
@@ -49,7 +49,7 @@ export type FamilyPick = {
 /** Every act linked to the reader's artists, best first: artists they play most, then those sharing more people. */
 export function rankFamily(opts: {
   /** The reader's artists, without any the kids' music filter hides. */
-  top: { name: string; weight: number; links: FamilyLink[] }[];
+  top: { name: string; mbid: string | null; weight: number; links: FamilyLink[] }[];
   /** Artist keys to leave out: anyone the reader is known to have played, and past picks. */
   exclude: Set<string>;
   /** The reader's artists behind past picks, once per pick: each use halves its turn, so the picks move around. */
@@ -62,7 +62,7 @@ export function rankFamily(opts: {
       if (opts.exclude.has(link.key)) continue;
       const score = (a.weight / turns) * (1 + 0.1 * (Math.min(link.people.length, 5) - 1));
       const cur = best.get(link.key);
-      if (!cur || score > cur.score) best.set(link.key, { link, from: a.name, score });
+      if (!cur || score > cur.score) best.set(link.key, { link, from: a.name, fromMbid: a.mbid, score });
     }
   }
   return [...best.values()].sort((a, b) => b.score - a.score);
@@ -72,7 +72,8 @@ export function rankFamily(opts: {
  * The week's picks: the best candidates with a well-reviewed album that the reader has never played,
  * each from a different one of their artists where possible.
  * Reviews are matched by name, so `madeBy` confirms the album really is by this act and not a namesake.
- * `core` gives the people who shaped a band: whoever links the two must be one of them in the recommended act too.
+ * `core` gives the people who shaped a band: whoever links the two must be one of them in the recommended act too,
+ * and in the reader's band if the saved link is too old to have been checked. `stop` ends the search early, out of time.
  */
 export async function chooseFamily(opts: {
   candidates: FamilyCandidate[];
@@ -81,13 +82,14 @@ export async function chooseFamily(opts: {
   info: (name: string) => Promise<ArtistInfo | null>;
   madeBy: (mbid: string, title: string) => Promise<boolean>;
   core: (mbid: string) => Promise<Set<string>>;
+  stop?: () => boolean;
 }): Promise<FamilyPick[]> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
   const shortlist = opts.candidates
-    .flatMap(({ link, from }) => {
+    .flatMap(({ link, from, fromMbid }) => {
       const album = startingAlbum(byArtist.get(link.key) ?? []);
-      return album ? [{ link, from, album }] : [];
+      return album ? [{ link, from, fromMbid, album }] : [];
     })
     .slice(0, FAMILY_SHORTLIST);
   const picks: FamilyPick[] = [];
@@ -97,16 +99,25 @@ export async function chooseFamily(opts: {
     shortlist
       .filter((r) => !seen.has(r.link.mbid) && !picks.some((p) => p.artistKey === r.link.key))
       .sort((a, b) => Number(picks.some((p) => p.from === a.from)) - Number(picks.some((p) => p.from === b.from)))[0];
-  for (let r = next(); r && picks.length < FAMILY_PER_ISSUE; r = next()) {
-    const { link, from, album } = r;
+  for (let r = next(); r && picks.length < FAMILY_PER_ISSUE && !opts.stop?.(); r = next()) {
+    const { link, from, fromMbid, album } = r;
     seen.add(link.mbid);
     const info = await opts.info(link.name);
     if (!info || info.plays !== 0 || (opts.hideKids && isKidsOrXmas(link.name, info.tags))) continue;
     const acts = await Promise.all(jointActs(link.name).map(opts.info));
     if (acts.some((a) => a && a.plays !== 0)) continue;
-    const inBand = (p: Relative) => p.to.as === "member" || p.to.as === "collaborator";
-    const core = link.people.some(inBand) ? await opts.core(link.mbid) : new Set<string>();
-    const people = link.people.filter((p) => !inBand(p) || core.has(p.mbid));
+    const inBand = (x: Part) => x.as === "member" || x.as === "collaborator";
+    let people = link.people;
+    const unchecked = (p: Relative) => !p.core && inBand(p.from);
+    if (people.some(unchecked)) {
+      const core = fromMbid ? await opts.core(fromMbid) : new Set<string>();
+      people = people.filter((p) => !unchecked(p) || core.has(p.mbid));
+    }
+    if (people.some((p) => inBand(p.to))) {
+      const core = await opts.core(link.mbid);
+      people = people.filter((p) => !inBand(p.to) || core.has(p.mbid));
+    }
+    people = people.map((p) => ({ ...p, core: true }));
     if (!people.length || !(await opts.madeBy(link.mbid, album.title))) continue;
     picks.push({
       artistKey: link.key,

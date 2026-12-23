@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
 import { chooseFamily, rankFamily } from "@/lib/family";
@@ -6,7 +6,6 @@ import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
 import { artistKey } from "@/lib/text";
-import { BEFORE_CORE_RULE } from "./family";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
 const { readers, readerArtists, readerAlbums, readerDiscoveries, readerFamilyPicks, artistFamilies, artists, covers } = schema;
@@ -159,6 +158,20 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
     .where(and(isNotNull(readers.confirmedAt), sql`${readers.id} not in ${hasFamily}`));
+  const cores = new Map<string, Set<string>>();
+  // One failed lookup only costs that act its turn. Three in a row and MusicBrainz is down: leave it for tomorrow.
+  let failures = 0;
+  const patiently = async <T>(look: () => Promise<T>, otherwise: T): Promise<T> => {
+    try {
+      const found = await look();
+      failures = 0;
+      return found;
+    } catch (e) {
+      if (++failures >= 3) throw e;
+      report.errors.push(`family tree lookup: ${(e as Error).message}`);
+      return otherwise;
+    }
+  };
   for (const r of noFamily) {
     if (spent(1)) {
       report.errors.push("stopped at family tree: out of time, the rest carries over to tomorrow");
@@ -168,10 +181,10 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       const mine = byReader.get(r.id) ?? [];
       if (!mine.length) continue;
       const rows = await db
-        .select({ key: artists.key, name: artists.name, tags: artists.tags, links: artistFamilies.links })
+        .select({ key: artists.key, name: artists.name, tags: artists.tags, mbid: artistFamilies.mbid, links: artistFamilies.links })
         .from(artistFamilies)
         .innerJoin(artists, eq(artists.key, artistFamilies.artistKey))
-        .where(and(inArray(artistFamilies.artistKey, mine.map((m) => m.artistKey)), not(BEFORE_CORE_RULE)));
+        .where(inArray(artistFamilies.artistKey, mine.map((m) => m.artistKey)));
       const byKey = new Map(rows.map((a) => [a.key, a]));
       const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
       const discovered = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
@@ -182,7 +195,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       const candidates = rankFamily({
         top: mine.flatMap((m) => {
           const a = byKey.get(m.artistKey);
-          return a && !(r.hideKids && isKidsOrXmas(a.name, a.tags)) ? [{ name: a.name, weight: m.weight, links: a.links }] : [];
+          return a && !(r.hideKids && isKidsOrXmas(a.name, a.tags)) ? [{ name: a.name, mbid: a.mbid, weight: m.weight, links: a.links }] : [];
         }),
         exclude: new Set([...mine.map((m) => m.artistKey), ...[...played, ...discovered, ...past].map((p) => p.key)]),
         used: past.map((p) => p.from),
@@ -192,8 +205,15 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         albums: await acclaimedAlbums(db, candidates.map((c) => c.link.key)),
         hideKids: r.hideKids,
         info: (name) => artistInfo(name, r.user),
-        madeBy: albumIsBy,
-        core: bandCore,
+        madeBy: (mbid, title) => patiently(() => albumIsBy(mbid, title), false),
+        core: async (mbid) => {
+          const known = cores.get(mbid);
+          if (known) return known;
+          const core = await patiently(() => bandCore(mbid), null);
+          if (core) cores.set(mbid, core);
+          return core ?? new Set();
+        },
+        stop: () => spent(1),
       });
       if (picks.length) await db.delete(readerFamilyPicks).where(and(eq(readerFamilyPicks.readerId, r.id), eq(readerFamilyPicks.week, week)));
       for (const [position, p] of picks.entries()) {
