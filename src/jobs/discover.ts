@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
 import { chooseFamily, rankFamily } from "@/lib/family";
@@ -6,6 +6,7 @@ import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
 import { artistKey } from "@/lib/text";
+import { BEFORE_CORE_RULE } from "./family";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
 const { readers, readerArtists, readerAlbums, readerDiscoveries, readerFamilyPicks, artistFamilies, artists, covers } = schema;
@@ -146,9 +147,14 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
   }
 
   // Family tree comes after "New to you", so the two never pick the same artist.
-  const { albumIsBy } = src;
-  if (!albumIsBy) return report;
-  const hasFamily = db.select({ id: readerFamilyPicks.readerId }).from(readerFamilyPicks).where(eq(readerFamilyPicks.week, week));
+  const { albumIsBy, bandCore } = src;
+  if (!albumIsBy || !bandCore) return report;
+  // Picks from before links were limited to people who shaped the band are replaced once there are new ones.
+  const coreOnly = sql<boolean>`${readerFamilyPicks.people}->0->>'core' is not null`;
+  const hasFamily = db
+    .select({ id: readerFamilyPicks.readerId })
+    .from(readerFamilyPicks)
+    .where(and(eq(readerFamilyPicks.week, week), coreOnly));
   const noFamily = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
@@ -165,14 +171,14 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         .select({ key: artists.key, name: artists.name, tags: artists.tags, links: artistFamilies.links })
         .from(artistFamilies)
         .innerJoin(artists, eq(artists.key, artistFamilies.artistKey))
-        .where(inArray(artistFamilies.artistKey, mine.map((m) => m.artistKey)));
+        .where(and(inArray(artistFamilies.artistKey, mine.map((m) => m.artistKey)), not(BEFORE_CORE_RULE)));
       const byKey = new Map(rows.map((a) => [a.key, a]));
       const played = await db.selectDistinct({ key: readerAlbums.artistKey }).from(readerAlbums).where(eq(readerAlbums.readerId, r.id));
       const discovered = await db.select({ key: readerDiscoveries.artistKey }).from(readerDiscoveries).where(eq(readerDiscoveries.readerId, r.id));
       const past = await db
         .select({ key: readerFamilyPicks.artistKey, from: readerFamilyPicks.fromArtist })
         .from(readerFamilyPicks)
-        .where(eq(readerFamilyPicks.readerId, r.id));
+        .where(and(eq(readerFamilyPicks.readerId, r.id), or(ne(readerFamilyPicks.week, week), coreOnly)));
       const candidates = rankFamily({
         top: mine.flatMap((m) => {
           const a = byKey.get(m.artistKey);
@@ -187,7 +193,9 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         hideKids: r.hideKids,
         info: (name) => artistInfo(name, r.user),
         madeBy: albumIsBy,
+        core: bandCore,
       });
+      if (picks.length) await db.delete(readerFamilyPicks).where(and(eq(readerFamilyPicks.readerId, r.id), eq(readerFamilyPicks.week, week)));
       for (const [position, p] of picks.entries()) {
         const { title, year, scores, wikiUrl } = p.album;
         await db

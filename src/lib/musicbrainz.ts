@@ -28,7 +28,8 @@ async function mbGet<T>(path: string, params: Record<string, string>, f: typeof 
   const headers = { "User-Agent": UA, Accept: "application/json" };
   let res = await f(url, { headers });
   // 503 means "slow down": MusicBrainz limits by IP, and serverless hosts share IPs. Back off and retry.
-  for (let attempt = 0; res.status === 503 && attempt < retries; attempt++) {
+  // 500, 502 and 504 are its server struggling, and usually pass as quickly.
+  for (let attempt = 0; res.status >= 500 && attempt < retries; attempt++) {
     const wait = Number(res.headers.get("retry-after")) * 1000 || 2000 * 2 ** attempt;
     await new Promise((r) => setTimeout(r, Math.min(wait, 10000)));
     res = await f(url, { headers });
@@ -74,13 +75,15 @@ type MbRelation = {
   begin?: string | null;
   end?: string | null;
   attributes?: string[];
-  artist?: { id: string; name: string; type?: string | null };
+  ended?: boolean | null;
+  artist?: { id: string; name: string; "sort-name"?: string; type?: string | null };
 };
 export type MbArtist = {
   id: string;
   name: string;
   type?: string | null;
-  "life-span"?: { ended?: boolean | null };
+  "sort-name"?: string;
+  "life-span"?: { begin?: string | null; end?: string | null; ended?: boolean | null };
   relations?: MbRelation[];
 };
 
@@ -88,6 +91,64 @@ export type MbArtist = {
 const MAX_MEMBERS = 15;
 /** Membership attributes that aren't instruments. */
 const NOT_INSTRUMENTS = new Set(["original", "founder", "additional", "guest", "minor", "eponymous", "solo", "principal"]);
+
+/** Marks a member as passing through or helping out, rather than in the band proper. */
+const MINOR = ["additional", "guest", "minor"];
+const FOUNDING = ["original", "founder"];
+const MEMBERSHIP = ["member of band", "collaboration"];
+/** Someone who didn't found the band counts if they were in it for this share of its active years... */
+const CORE_SHARE = 1 / 3;
+/** ...or for this many years, so long spells in very old bands still count. */
+const CORE_YEARS = 10;
+
+/** A MusicBrainz date as a number of years. A year or month on its own runs to its end when it closes a spell. */
+function when(date: string | null | undefined, closing = false): number | undefined {
+  const m = /^(\d{4})(?:-(\d{2}))?/.exec(date ?? "");
+  if (!m) return undefined;
+  return m[2] ? Number(m[1]) + (Number(m[2]) - (closing ? 0 : 1)) / 12 : Number(m[1]) + (closing ? 1 : 0);
+}
+
+/** Total length of some spells, counting overlaps once. */
+function covered(spells: [number, number][]): number {
+  let total = 0;
+  let reached = -Infinity;
+  for (const [from, to] of [...spells].sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, to - Math.max(from, reached));
+    reached = Math.max(reached, to);
+  }
+  return total;
+}
+
+/**
+ * The people who shaped a band, by MusicBrainz id: its founding members, and anyone in it for at least a third of its
+ * active years or ten years. Years with nobody in the band (a hiatus) don't count as active. Touring and guest
+ * members never count. With no dates to go by, a member stays in unless MusicBrainz says they left.
+ */
+export function corePeople(act: MbArtist, now = new Date()): Set<string> {
+  const rows = (act.relations ?? []).filter((r) => r.artist && r.direction === "backward" && MEMBERSHIP.includes(r.type ?? ""));
+  const has = (r: MbRelation, any: string[]) => (r.attributes ?? []).some((a) => any.includes(a));
+  const proper = rows.filter((r) => !has(r, MINOR));
+  const today = now.getUTCFullYear() + now.getUTCMonth() / 12;
+  const life = act["life-span"];
+  const start = when(life?.begin);
+  const finish = when(life?.end, true) ?? today;
+  const spell = (r: MbRelation): [number, number] | null => {
+    const from = when(r.begin) ?? (r.end ? start : undefined);
+    const to = when(r.end, true) ?? (r.ended ? undefined : finish);
+    return from === undefined || to === undefined ? null : [from, Math.max(from, to)];
+  };
+  const spells = proper.map(spell).filter((x) => x !== null);
+  // Only a full set of dates shows when the band was active; otherwise go by its whole life.
+  const active = spells.length < proper.length && start !== undefined ? finish - start : covered(spells);
+  const core = new Set<string>();
+  for (const id of new Set(proper.map((r) => r.artist!.id))) {
+    const mine = proper.filter((r) => r.artist!.id === id);
+    const dated = mine.map(spell).filter((x) => x !== null);
+    const years = covered(dated);
+    if (mine.some((r) => has(r, FOUNDING)) || (dated.length ? years >= CORE_YEARS || years >= active * CORE_SHARE : !mine.some((r) => r.ended))) core.add(id);
+  }
+  return core;
+}
 
 const year = (d?: string | null) => Number(d?.slice(0, 4)) || undefined;
 
@@ -115,12 +176,19 @@ export function partsOf(person: MbArtist): { id: string; name: string; part: Par
   return out;
 }
 
-/** The people behind an act: a band's members, or the person using a stage name. */
+/** The people who shaped an act: a band's core members, or the person using a stage name. */
 export function peopleBehind(act: MbArtist): string[] {
+  const core = corePeople(act);
   const ids = (act.relations ?? [])
-    .filter((r) => r.direction === "backward" && ["member of band", "collaboration", "is person"].includes(r.type ?? ""))
+    .filter((r) => r.direction === "backward" && (r.type === "is person" || (MEMBERSHIP.includes(r.type ?? "") && core.has(r.artist?.id ?? ""))))
     .flatMap((r) => (r.artist ? [r.artist.id] : []));
   return [...new Set(ids)].slice(0, MAX_MEMBERS);
+}
+
+/** A name in the Latin alphabet where there is one: MusicBrainz sort names ("Oleartchik, Max") always are. */
+function readable(a: { name: string; "sort-name"?: string }): string {
+  if (/\p{Script=Latin}/u.test(a.name) || !a["sort-name"]) return a.name;
+  return a["sort-name"].split(", ").reverse().join(" ");
 }
 
 /** Acts linked to `act` through the people behind it. The same band under a new name doesn't count. */
@@ -135,7 +203,7 @@ export function familyLinks(act: MbArtist, people: MbArtist[]): FamilyLink[] {
       const key = artistKey(to.name);
       if (to.id === act.id || renamed.has(to.id) || !key || key === artistKey(act.name)) continue;
       const link = found.get(to.id) ?? { key, name: to.name, mbid: to.id, people: [] };
-      link.people.push({ name: person.name, mbid: person.id, ...(person["life-span"]?.ended ? { dead: true } : {}), from, to: to.part });
+      link.people.push({ name: readable(person), mbid: person.id, core: true, ...(person["life-span"]?.ended ? { dead: true } : {}), from, to: to.part });
       found.set(to.id, link);
     }
   }
@@ -201,4 +269,11 @@ export async function artistFamily(name: string, albums: string[], f: typeof fet
 export async function albumIsBy(mbid: string, title: string, f: typeof fetch = fetch): Promise<boolean> {
   const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>("release-group", { query: `arid:${mbid} AND releasegroup:${quoted(title)}`, limit: "25" }, f, FAMILY_RETRIES);
   return (body?.["release-groups"] ?? []).some((g) => artistKey(g.title ?? "") === artistKey(title));
+}
+
+/** The people who shaped a band (see corePeople), looked up by its MusicBrainz id. */
+export async function bandCore(mbid: string, f: typeof fetch = fetch): Promise<Set<string>> {
+  const act = await mbGet<MbArtist>(`artist/${mbid}`, { inc: "artist-rels" }, f, FAMILY_RETRIES);
+  if (!act) throw new Error("MusicBrainz sent an unreadable reply");
+  return corePeople(act);
 }
