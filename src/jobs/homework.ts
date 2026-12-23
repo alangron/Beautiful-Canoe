@@ -1,8 +1,8 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { coverKey } from "@/lib/issue";
 import { albumKey } from "@/lib/lastfm";
-import { billedEvents, HOMEWORK_FESTIVAL_DAYS } from "@/lib/homework";
+import { billedEvents } from "@/lib/homework";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
 
 const { readerGigs, gigs, artists, albums, covers } = schema;
@@ -13,22 +13,21 @@ const REVIEWED_ALBUMS = 3;
 export const HOMEWORK_BUDGET_MS = 240_000;
 
 /**
- * The homework job, run daily before the covers job: for every act on a bill a reader is going to soon, finds
+ * The homework job, run daily before the covers job: for every act on a bill a reader is going to, finds
  * albums to start with (Last.fm and Deezer), their covers, tags and reviews. Shared by all readers and refreshed
- * monthly. Works a week further ahead than the issue shows, soonest gigs first and festivals last, so a big
+ * monthly. Soonest gigs first and festivals last, so a big
  * festival can take a few nights without holding up anyone's gig.
  */
 export async function runHomework(db: AnyDb, src: Sources = liveSources, now = new Date(), budgetMs = HOMEWORK_BUDGET_MS) {
   const report = { events: 0, acts: 0, lookedUp: 0, found: 0, reviewed: 0, errors: [] as string[] };
   if (!src.starters) return report;
   const started = Date.now();
-  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
   const going = await db
     .selectDistinctOn([gigs.id], { gig: gigs })
     .from(readerGigs)
     .innerJoin(gigs, eq(readerGigs.gigId, gigs.id))
-    .where(sql`${gigs.date} between ${iso(now.getTime())} and ${iso(now.getTime() + (HOMEWORK_FESTIVAL_DAYS + 7) * DAY)}`);
+    .where(gte(gigs.date, now.toISOString().slice(0, 10)));
   if (!going.length) return report;
   const headliners = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, going.map((g) => g.gig.artistKey)));
   const names = new Map(headliners.map((a) => [a.key, a.name]));

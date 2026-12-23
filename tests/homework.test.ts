@@ -7,11 +7,10 @@ import { runHomework } from "@/jobs/homework";
 import { type AnyDb, dedupe, type Sources } from "@/jobs/weekly";
 import { deezerStarters } from "@/lib/deezer";
 import type { FoundGig } from "@/lib/gigs/types";
-import { billedEvents, buildHomework, FESTIVAL_PICKS } from "@/lib/homework";
+import { billedEvents, buildHomework, FESTIVAL_PICKS, homeworkItems } from "@/lib/homework";
 import type { IssueAlbum, IssueArtist, IssueGig } from "@/lib/issue";
 import { renderIssueEmail } from "@/lib/issue-email";
 import { loadIssue } from "@/lib/load-issue";
-import { recommendations } from "@/lib/recommendations";
 import { artistKey } from "@/lib/text";
 
 const SAT = new Date("2027-02-06T07:00:00Z"); // a Saturday
@@ -30,7 +29,7 @@ const gig = (artist: string, date: string, lineup: string[] = [], over: Partial<
   ticketUrl: null,
   soldOut: false,
   firstSeenAt: new Date(0),
-  markedAt: new Date("2027-01-01T12:00:00Z"),
+  markedAt: new Date("2027-02-03T12:00:00Z"),
   ...over,
 });
 const act = (name: string, starters: [string, string | null][] = [], over: Partial<IssueArtist> = {}): IssueArtist => ({
@@ -92,19 +91,17 @@ describe("gig homework", () => {
   ];
   const goingGigs = [gig("Geese", "2027-03-06", ["Opener", "Nobody"])];
 
-  it("covers the whole bill for four weeks, then stops", () => {
-    expect(build({ artists, goingGigs, now: weeks(-1) })).toEqual([]);
+  it("covers the whole bill however far off the gig is, until it has been", () => {
+    expect(shown(build({ artists, goingGigs, now: weeks(-20) }))).toEqual([["Geese: Old One", "Opener: Debut"]]);
     const [h] = build({ artists, goingGigs });
     expect(h.acts.map((a) => [a.artist, a.album.title, a.why])).toEqual([["Geese", "Brand New", "new"], ["Opener", "Debut", "popular"]]);
-    expect(h).toMatchObject({ title: "Geese", festival: false, others: ["Nobody"], pending: 0 });
+    expect(h).toMatchObject({ title: "Geese", festival: false, others: ["Nobody"], pending: 0, gigIds: ["geese|2027-03-06|sheffield"] });
     expect(build({ artists, goingGigs, now: new Date("2027-03-07T07:00:00Z") })).toEqual([]);
   });
 
-  it("changes each act's album weekly and leaves out ones already played", () => {
+  it("keeps an album until it's been played, then moves on to the next best", () => {
     const albums = [acclaimed("Geese", "Classic")];
-    expect([0, 1, 2, 3].map((n) => shown(build({ artists, goingGigs, albums, now: weeks(n) }))[0][0])).toEqual([
-      "Geese: Brand New", "Geese: Classic", "Geese: Old One", "Geese: Brand New",
-    ]);
+    expect([0, 1, 2].map((n) => shown(build({ artists, goingGigs, albums, now: weeks(n) }))[0][0])).toEqual(Array(3).fill("Geese: Brand New"));
     const readerAlbums = [{ albumKey: "geese|brand new", artistKey: "geese", title: "Brand New", plays: 40 }];
     expect(shown(build({ artists, goingGigs, albums, readerAlbums }))[0][0]).toBe("Geese: Classic");
   });
@@ -122,22 +119,16 @@ describe("gig homework", () => {
     expect(build({ artists, goingGigs, readerAlbums })[0].acts[0]).toMatchObject({ album: { title: "Brand New" }, why: "favourite", plays: 200 });
   });
 
-  it("starts with the best album when a gig is marked late, and keeps it for that Saturday's email", () => {
-    const late = [{ ...goingGigs[0], markedAt: new Date("2027-02-17T12:00:00Z") }];
-    for (const now of [new Date("2027-02-18T07:00:00Z"), weeks(2)]) expect(shown(build({ artists, goingGigs: late, now }))[0][0]).toBe("Geese: Brand New");
-    expect(shown(build({ artists, goingGigs: late, now: weeks(3) }))[0][0]).toBe("Geese: Old One");
-  });
-
-  it("shows only the next two events, and hides kids' acts", () => {
-    const three = ["2027-02-10", "2027-02-11", "2027-02-12"].map((d) => gig("Geese", d, ["Bluey Live"], { venue: d }));
+  it("covers every gig, and hides kids' acts", () => {
+    const three = ["2027-02-10", "2027-06-11", "2027-12-12"].map((d) => gig("Geese", d, ["Bluey Live"], { venue: d }));
     const h = build({ artists, goingGigs: three });
-    expect(h.map((x) => x.date)).toEqual(["2027-02-10", "2027-02-11"]);
+    expect(h.map((x) => x.date)).toEqual(["2027-02-10", "2027-06-11", "2027-12-12"]);
     expect(h[0].others).toEqual([]);
   });
 });
 
 describe("festival homework", () => {
-  const fresh = Array.from({ length: 5 }, (_, i) => `Fresh ${i}`);
+  const fresh = Array.from({ length: 7 }, (_, i) => `Fresh ${i}`);
   const artists = [
     act("Fave", [["F", "2020-01-01"]], { tags: ["indie rock"], similar: fresh.map((name, i) => ({ key: artistKey(name), name, match: 0.9 - i / 10 })) }),
     ...fresh.map((n) => act(n, [["LP", "2020-01-01"]])),
@@ -147,18 +138,18 @@ describe("festival homework", () => {
   const goingGigs = [gig("Fave", "2027-03-20", [...fresh, "Unrelated", "Same Genre"], { eventName: "Tramlines" })];
   const weight = new Map([["fave", 2]]);
 
-  it("shows a few acts a week, closest matches first with one the reader knows, and lists the rest", () => {
+  it("shows a few acts a week, closest matches first with the one the reader knows, and lists the rest", () => {
     const [h] = build({ artists, goingGigs, weight });
     expect(h).toMatchObject({ title: "Tramlines", festival: true, moreToCome: true });
-    expect(h.acts.map((a) => a.artist)).toEqual(["Fresh 0", "Fresh 1", "Fave"]);
+    expect(h.acts.map((a) => a.artist)).toEqual(["Fresh 0", "Fresh 1", "Fresh 2", "Fresh 3", "Fresh 4", "Fave"]);
     expect(h.acts).toHaveLength(FESTIVAL_PICKS);
     expect(h.acts[0].because).toEqual(["Fave"]);
-    expect(h.others).toEqual(["Fresh 2", "Fresh 3", "Fresh 4", "Unrelated", "Same Genre"]);
+    expect(h.others).toEqual(["Fresh 5", "Fresh 6", "Unrelated", "Same Genre"]);
   });
 
   it("moves on to different acts the next week, never one with no link to the reader", () => {
     const [h] = build({ artists, goingGigs, weight, now: weeks(1) });
-    expect(h.acts.map((a) => a.artist)).toEqual(["Fresh 2", "Fresh 3", "Fresh 4"]);
+    expect(h.acts.map((a) => a.artist)).toEqual(["Fresh 5", "Fresh 6", "Same Genre"]);
   });
 });
 
@@ -219,20 +210,17 @@ describe("homework job", () => {
   it("looks up everyone on a bill coming up, once, and fills the page and the email", async () => {
     expect((await loadIssue(db, "tok", SAT))!.homework[0]).toMatchObject({ acts: [], pending: 3 });
     const report = await runHomework(db, src, SAT);
-    expect(report).toMatchObject({ events: 1, acts: 3, lookedUp: 2, found: 2, reviewed: 2, errors: ["homework Broken: down"] });
+    expect(report).toMatchObject({ events: 2, acts: 4, lookedUp: 3, found: 3, reviewed: 3, errors: ["homework Broken: down"] });
     const issue = (await loadIssue(db, "tok", SAT))!;
     expect(issue.homework[0].acts.map((a) => [a.artist, a.album.title, a.album.deezerUrl, a.album.cover, a.album.scores.length])).toEqual([
       ["Geese", "Fine", "https://www.deezer.com/album/1", "https://c/1.jpg", 0],
       ["Opener", "Good", "https://www.deezer.com/album/1", "https://c/1.jpg", 1],
     ]);
     const mail = renderIssueEmail(issue, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u" });
-    expect(mail.html).toContain("Do your homework");
-    expect(mail.html).toContain("Geese: albums on their way, check back tomorrow"); // Broken's lookup failed
-    expect(recommendations(issue)[0]).toMatchObject({
-      id: "homework",
-      items: [{ artist: "Geese", when: "Sat, 20 Feb 2027 · Leadmill" }, { artist: "Opener", when: "Geese · Sat, 20 Feb 2027", title: "Good (2024)" }],
-      notes: [{ text: "Broken" }],
-    });
+    expect(mail.html).toContain("https://bc.test/i#homework-leadmill-2027-02-20");
+    expect(mail.text).toContain("Do your homework: 2 albums to play");
+    expect(homeworkItems(issue.homework[0])[1]).toMatchObject({ artist: "Opener", title: "Good", when: "2024" });
+    expect(issue.homework[0].others).toEqual(["Broken"]);
     // Next day only the one that failed is tried again.
     asked = [];
     await runHomework(db, src, new Date(SAT.getTime() + DAY));
