@@ -1,4 +1,5 @@
 import { splitWiki } from "./highlights";
+import { HOMEWORK_TITLE, homeworkAnchor } from "./homework";
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 import { type RecItem, type RecText, recommendations } from "./recommendations";
 
@@ -113,16 +114,29 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
   if (issue.yourTickets.length) {
     // A reminder for anything in the coming week, so nobody forgets a show they bought months ago.
     const weekEnd = new Date(issue.weekOf.getTime() + 8 * 86_400_000).toISOString().slice(0, 10);
+    // The albums fold out on the issue page; an email can't fold, so it links to them.
+    const homework = (gigId: string) => {
+      const h = issue.homework.find((x) => x.gigIds[0] === gigId && x.acts.length > 0);
+      return h && { text: `${HOMEWORK_TITLE}: ${h.acts.length} ${h.acts.length === 1 ? "album" : "albums"} to play`, url: `${links.issueUrl}#${homeworkAnchor(h)}` };
+    };
     const rows = issue.yourTickets
       .map((t) => {
         const soon = t.date < weekEnd;
-        return `<div style="margin:0 0 8px"><b>${esc(day(t.date))}</b>${soon ? ` <b style="color:${RED};font-size:11px">THIS WEEK</b>` : ""}<br>${esc(t.artist)} · ${esc(`${t.venue}, ${t.city}`)}</div>`;
+        const hw = homework(t.id);
+        return `<div style="margin:0 0 8px"><b>${esc(day(t.date))}</b>${soon ? ` <b style="color:${RED};font-size:11px">THIS WEEK</b>` : ""}<br>${esc(t.artist)} · ${esc(`${t.venue}, ${t.city}`)}${hw ? `<br>${link(hw.url, `${hw.text} →`)}` : ""}</div>`;
       })
       .join("");
     body.push(
       `<div style="font-family:${SANS};font-size:14px;background:#f4f3f0;border-top:5px solid ${RED};padding:12px 14px;margin:14px 0 4px"><div style="font-family:Impact,'Anton',${SANS};font-size:20px;margin:0 0 8px">Your tickets</div>${rows}</div>`,
     );
-    text.push("YOUR TICKETS", ...issue.yourTickets.map((t) => `- ${t.date} ${t.artist} · ${t.venue}, ${t.city}${t.date < weekEnd ? " (THIS WEEK)" : ""}`), "");
+    text.push(
+      "YOUR TICKETS",
+      ...issue.yourTickets.flatMap((t) => {
+        const hw = homework(t.id);
+        return [`- ${t.date} ${t.artist} · ${t.venue}, ${t.city}${t.date < weekEnd ? " (THIS WEEK)" : ""}`, ...(hw ? [`  ${hw.text}: ${hw.url}`] : [])];
+      }),
+      "",
+    );
   }
 
   issue.sections.forEach((s, i) => {

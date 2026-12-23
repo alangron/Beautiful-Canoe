@@ -14,27 +14,22 @@ import {
   startHere,
 } from "./issue";
 import { albumKey } from "./lastfm";
+import type { RecItem } from "./recommendations";
 
 /**
- * "Do your homework": in the run-up to a gig the reader said they're going to, an album to play by every act on the bill.
- * A gig shows its whole line-up. A festival shows a few acts a week, chosen for the reader, and lists the rest by name.
- * Nothing is saved per reader: the week and the date they marked the gig decide what is shown, so it moves on each Saturday.
+ * "Do your homework": an album to play by every act on the bill, folded under each gig in Your tickets.
+ * A gig shows its whole line-up, and each act's album stays until the reader has played it. A festival shows a few
+ * acts a week, chosen for the reader, and lists the rest by name. Nothing is saved per reader.
  */
 
 /** The section's name, everywhere it appears. */
 export const HOMEWORK_TITLE = "Do your homework";
-export const HOMEWORK_DAYS = 28;
-export const HOMEWORK_FESTIVAL_DAYS = 42;
 /** A bill with at least this many acts is treated as a festival (or all-dayer): a shortlist, not the whole bill. */
 export const FESTIVAL_MIN_ACTS = 6;
 /** Festival acts shown each week: mostly ones the reader doesn't know, plus FESTIVAL_KNOWN they do. */
-export const FESTIVAL_PICKS = 3;
-export const FESTIVAL_KNOWN = 1;
-/** Only the next few events are shown, so a busy month doesn't take over the issue. */
-export const HOMEWORK_MAX_EVENTS = 2;
-/** Each act's best few albums take turns, one a week. */
-const ALBUM_TURNS = 4;
-/** An album out within this long of the gig is probably the one being toured. */
+export const FESTIVAL_PICKS = 6;
+export const FESTIVAL_KNOWN = 2;
+/** An album this recent is probably the one being toured. */
 const NEW_ALBUM_DAYS = 365;
 
 /** An act's album found on Deezer and Last.fm, for acts whose albums haven't been acclaimed. Most played on Last.fm first. */
@@ -54,6 +49,8 @@ export type HomeworkAct = {
 };
 export type Homework = {
   id: string;
+  /** The marked gigs it covers, soonest first: it is shown under the first. */
+  gigIds: string[];
   title: string;
   date: string;
   /** The last marked day, for a festival over several days. */
@@ -85,6 +82,7 @@ const NOT_AN_ACT = /\b(tba|tbc)\b|^\W*(plus |and |with )?(very |more )?(special 
 type Act = { key: string; name: string };
 export type BilledEvent = {
   id: string;
+  gigIds: string[];
   /** The gig's own act first, then the line-up as listed. */
   acts: Act[];
   eventName: string | null;
@@ -105,8 +103,9 @@ export function billedEvents(gigs: IssueGig[], nameOf: (key: string) => string):
   for (const g of [...gigs].sort((a, b) => a.date.localeCompare(b.date))) {
     const id = `${artistKey(g.venue)}|${g.date}`;
     const marked = g.markedAt ?? null;
-    const e = byDay.get(id) ?? { id, acts: [], eventName: null, date: g.date, endDate: g.date, venue: g.venue, city: g.city, festival: false, markedAt: marked };
+    const e = byDay.get(id) ?? { id, gigIds: [], acts: [], eventName: null, date: g.date, endDate: g.date, venue: g.venue, city: g.city, festival: false, markedAt: marked };
     byDay.set(id, e);
+    e.gigIds.push(g.id);
     e.eventName ??= g.eventName ?? null;
     if (marked && (!e.markedAt || marked < e.markedAt)) e.markedAt = marked;
     const billed = [{ key: g.artistKey, name: nameOf(g.artistKey) }, ...g.lineup.map((name) => ({ key: artistKey(name), name: name.trim() }))];
@@ -120,6 +119,7 @@ export function billedEvents(gigs: IssueGig[], nameOf: (key: string) => string):
     const before = e.festival && out.find((o) => o.festival && artistKey(o.venue) === artistKey(e.venue) && ms(e.date) - ms(o.endDate) <= DAY);
     if (before) {
       before.endDate = e.date;
+      before.gigIds.push(...e.gigIds);
       before.eventName ??= e.eventName;
       if (e.markedAt && (!before.markedAt || e.markedAt < before.markedAt)) before.markedAt = e.markedAt;
       before.acts.push(...e.acts.filter((a) => !before.acts.some((b) => b.key === a.key)));
@@ -131,10 +131,10 @@ export function billedEvents(gigs: IssueGig[], nameOf: (key: string) => string):
 type Option = Omit<HomeworkAct, "artist" | "plays" | "follows" | "because" | "album"> & { key: string; title: string; year: number | null; scores: Scores; wikiUrl: string | null };
 
 /** An act's albums in the order to suggest them: the one being toured, then acclaimed ones, then their most played. */
-function albumOptions(artist: string, acclaimed: IssueAlbum[], starters: Starter[], eventDate: string, today: string): Option[] {
+function albumOptions(artist: string, acclaimed: IssueAlbum[], starters: Starter[], today: string): Option[] {
   const good = acclaimed.filter((a) => a.acclaimed && a.studio !== false && !notAnAlbum(a.title)).sort(startHere);
   const popular = starters.filter((s) => !notAnAlbum(s.title));
-  const since = iso(ms(eventDate) - NEW_ALBUM_DAYS * DAY);
+  const since = iso(ms(today) - NEW_ALBUM_DAYS * DAY);
   const reviewOf = (title: string) => good.find((g) => coverKey(artist, g.title) === coverKey(artist, title));
   // Deezer sometimes dates an old album by its re-upload, so a review from an earlier year rules it out.
   const isNew = (s: Starter) => !!s.date && s.date >= since && s.date <= today && (reviewOf(s.title)?.year ?? 9999) >= Number(s.date.slice(0, 4));
@@ -170,16 +170,8 @@ export function buildHomework(input: {
   const today = iso(now.getTime());
   const week = issueSaturday(now).getTime();
   const nameOf = (key: string) => artists.get(key)?.name ?? key;
-  const soon = billedEvents(input.goingGigs.filter((g) => g.date >= today), nameOf)
-    .map((e) => {
-      const opens = ms(e.date) - (e.festival ? HOMEWORK_FESTIVAL_DAYS : HOMEWORK_DAYS) * DAY;
-      // Marked late: start from the best picks, and hold them for the next Saturday email.
-      const start = nextSaturday(Math.max(opens, e.markedAt?.getTime() ?? 0));
-      return { e, opens, step: Math.max(0, Math.round((week - start) / (7 * DAY))) };
-    })
-    .filter((x) => x.opens <= week)
-    .slice(0, HOMEWORK_MAX_EVENTS);
-  if (!soon.length) return [];
+  const events = billedEvents(input.goingGigs.filter((g) => g.date >= today), nameOf);
+  if (!events.length) return [];
 
   const albumsBy = new Map<string, IssueAlbum[]>();
   for (const al of input.albums) albumsBy.set(al.artistKey, [...(albumsBy.get(al.artistKey) ?? []), al]);
@@ -204,16 +196,15 @@ export function buildHomework(input: {
     return g === "other" || !total ? 0 : (genreWeight.get(g) ?? 0) / total;
   };
 
-  /** The act's album for its turn, or null when there's nothing to suggest. */
-  const suggest = (act: Act, e: BilledEvent, turn: number): HomeworkAct | null => {
+  /** The act's best album the reader hasn't played, or null when there's nothing to suggest. */
+  const suggest = (act: Act): HomeworkAct | null => {
     const row = artists.get(act.key);
     const fav = favourite.get(act.key);
-    const options = albumOptions(act.name, albumsBy.get(act.key) ?? [], row?.starters ?? [], e.date, today)
+    const next = albumOptions(act.name, albumsBy.get(act.key) ?? [], row?.starters ?? [], today)
       // The same bar as Gaps: barely played, for this reader.
-      .filter((o) => (plays.get(o.key) ?? 0) < Math.max(15, (fav?.plays ?? 0) * 0.1))
-      .slice(0, ALBUM_TURNS);
+      .find((o) => (plays.get(o.key) ?? 0) < Math.max(15, (fav?.plays ?? 0) * 0.1));
     const o: Option | undefined =
-      options[turn % options.length] ??
+      next ??
       (fav && { key: fav.albumKey, title: fav.title, year: null, scores: [], wikiUrl: null, why: "favourite" });
     if (!o) return null;
     return {
@@ -226,7 +217,7 @@ export function buildHomework(input: {
     };
   };
 
-  return soon.flatMap(({ e, step }) => {
+  return events.flatMap((e) => {
     const bill = e.acts.filter((a) => !(input.hideKids && isKidsOrXmas(a.name, artists.get(a.key)?.tags ?? [])));
     if (!bill.length) return [];
     let acts: HomeworkAct[];
@@ -234,7 +225,7 @@ export function buildHomework(input: {
     if (e.festival) {
       const queue = festivalQueue(
         bill.flatMap((act) => {
-          const s = suggest(act, e, 0);
+          const s = suggest(act);
           if (!s) return [];
           const fit = similar.get(act.key)?.score ?? 0;
           const genre = genreShare(act.key);
@@ -245,16 +236,19 @@ export function buildHomework(input: {
         }),
       );
       const batches = Math.max(1, Math.ceil(queue.length / FESTIVAL_PICKS));
+      // The best acts come first, and stay until the first Saturday email after the reader marked it.
+      const step = Math.max(0, Math.round((week - nextSaturday(e.markedAt?.getTime() ?? 0)) / (7 * DAY)));
       const batch = step % batches;
       acts = queue.slice(batch * FESTIVAL_PICKS, (batch + 1) * FESTIVAL_PICKS).map((x) => x.s);
       moreToCome = batches > 1 && ms(e.date) >= week + 7 * DAY;
     } else {
-      acts = bill.flatMap((act) => suggest(act, e, step) ?? []);
+      acts = bill.flatMap((act) => suggest(act) ?? []);
     }
     const shown = new Set(acts.map((a) => artistKey(a.artist)));
     return [
       {
         id: e.id,
+        gigIds: e.gigIds,
         title: e.festival ? (e.eventName ?? `${e.venue} line-up`) : bill[0].name,
         date: e.date,
         endDate: e.endDate,
@@ -292,11 +286,19 @@ export function homeworkReason(a: HomeworkAct): string {
   return a.because.length ? `${why}. Similar to ${a.because.slice(0, 2).join(" and ")}` : why;
 }
 
-/** What to call the acts on the bill without an album shown, or null when there are none. */
-export function homeworkOthers(h: Homework): string | null {
-  const n = h.others.length;
-  if (!n) return null;
-  if (h.acts.length && h.festival) return `the rest of the line-up (${n} ${n === 1 ? "act" : "acts"})`;
-  if (h.pending) return "albums on their way, check back tomorrow";
-  return h.acts.length ? "also playing, no album found" : "no albums found for this line-up";
+/** An event's albums in the shape the Recommendations albums use, so both are drawn the same way. */
+export function homeworkItems(h: Homework): RecItem[] {
+  return h.acts.map((a) => ({ ...a.album, artist: a.artist, when: a.album.year?.toString(), why: [homeworkReason(a)] }));
 }
+
+/** The line about acts on the bill without an album shown, or null when there are none. */
+export function homeworkOthers(h: Homework): string | null {
+  if (!h.others.length) return null;
+  const names = h.others.join(" · ");
+  if (h.festival && h.acts.length) return `Also on the line-up: ${names}`;
+  if (h.pending) return `Albums on their way, check back tomorrow: ${names}`;
+  return `No album found for: ${names}`;
+}
+
+/** The fold's anchor on the issue page. */
+export const homeworkAnchor = (h: Homework) => `homework-${h.id.replace(/[^a-z0-9]+/gi, "-")}`;

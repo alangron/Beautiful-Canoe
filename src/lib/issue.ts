@@ -269,7 +269,7 @@ export type Issue = {
   rediscover: Rediscover[];
   /** Upcoming gigs the reader said they're going to, soonest first. */
   yourTickets: GigRow[];
-  /** Albums to play before the gigs they're going to soon. */
+  /** Albums to play before each gig in yourTickets. */
   homework: Homework[];
   /** How many of the reader's artists have been looked up at least once. Below total = issue still being built. */
   /** building: a new reader's first issue is still being put together (never emailed, not every artist looked up yet). */

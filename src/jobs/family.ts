@@ -10,6 +10,8 @@ const DAY = 86_400_000;
 export const FAMILY_BUDGET_MS = 270_000;
 /** Band memberships rarely change, so each artist is looked up again after this many days. */
 const REFRESH_DAYS = 180;
+/** Links saved before they were limited to people who shaped the band, looked up again (until then the discover job checks them). */
+const BEFORE_CORE_RULE = sql`(jsonb_array_length(${artistFamilies.links}) > 0 and ${artistFamilies.links}->0->'people'->0->>'core' is null)`;
 /** Albums tried when working out which artist of that name readers play. */
 const ALBUMS_TRIED = 3;
 
@@ -27,9 +29,9 @@ export async function runFamily(db: AnyDb, src: Sources = liveSources, now = new
     .from(artists)
     .innerJoin(readerArtists, eq(readerArtists.artistKey, artists.key))
     .leftJoin(artistFamilies, eq(artistFamilies.artistKey, artists.key))
-    .where(or(isNull(artistFamilies.checkedAt), lt(artistFamilies.checkedAt, new Date(now.getTime() - REFRESH_DAYS * DAY))))
-    .groupBy(artists.key, artists.name, artistFamilies.checkedAt)
-    .orderBy(sql`${artistFamilies.checkedAt} asc nulls first`, desc(sql`max(${readerArtists.weight})`));
+    .where(or(isNull(artistFamilies.checkedAt), BEFORE_CORE_RULE, lt(artistFamilies.checkedAt, new Date(now.getTime() - REFRESH_DAYS * DAY))))
+    .groupBy(artists.key, artists.name, artistFamilies.artistKey)
+    .orderBy(sql`case when ${BEFORE_CORE_RULE} then null else ${artistFamilies.checkedAt} end asc nulls first`, desc(sql`max(${readerArtists.weight})`));
   report.left = due.length;
   let streak = 0;
   for (const a of due) {
