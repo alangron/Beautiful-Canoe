@@ -66,6 +66,7 @@ const fake: Sources = {
       year: 2023,
       studio: true,
       acclaimed: !!score,
+      highlights: [],
       scores: score ? [{ source: "Pitchfork", text: `${score}/10`, value: score, outOf: 10, url: `https://pitchfork.com/${album}` }] : [],
     };
   },

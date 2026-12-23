@@ -12,7 +12,7 @@ import { artistKey } from "@/lib/text";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
-import { type Acclaim, albumAcclaim } from "@/lib/acclaim";
+import { type Acclaim, albumAcclaim, HIGHLIGHTS_FROM, savedScores } from "@/lib/acclaim";
 import {
   type AlbumPlays,
   type ArtistInfo,
@@ -436,7 +436,17 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .select({ key: albums.key, title: albums.title, artist: artists.name })
     .from(albums)
     .innerJoin(artists, eq(albums.artistKey, artists.key))
-    .where(and(tracked(albums.artistKey), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)))))
+    .where(
+      and(
+        tracked(albums.artistKey),
+        or(
+          isNull(albums.checkedAt),
+          lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)),
+          // Acclaimed albums saved before their page's highlights were read.
+          and(eq(albums.acclaimed, true), isNotNull(albums.wikiUrl), lt(albums.checkedAt, HIGHLIGHTS_FROM)),
+        ),
+      ),
+    )
     .orderBy(sql`${albums.checkedAt} asc nulls first`)
     .limit(limits.albumChecks);
   for (const al of unchecked) {
@@ -448,7 +458,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
           year: found?.year ?? null,
           studio: found?.studio ?? null,
           acclaimed: found?.acclaimed ?? false,
-          scores: (found?.scores ?? []).map(({ source, text, url }) => ({ source, text, url })),
+          scores: savedScores(found),
           wikiUrl: found?.wikiUrl ?? null,
           checkedAt: now,
         })
@@ -620,7 +630,7 @@ export async function runExtra(
       await db
         .update(releases)
         .set({
-          scores: (found?.scores ?? []).map(({ source, text, url }) => ({ source, text, url })),
+          scores: savedScores(found),
           wikiUrl: found?.wikiUrl ?? null,
           reviewsAt: now,
         })

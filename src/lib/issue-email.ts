@@ -1,3 +1,4 @@
+import { splitWiki } from "./highlights";
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 import { type RecItem, type RecText, recommendations } from "./recommendations";
 
@@ -30,8 +31,9 @@ function link(href: string, text: string, style = "color:#111") {
   return `<a href="${esc(href)}" style="${style}">${esc(text)}</a>`;
 }
 function scores(list: ScoreList, wikiUrl: string | null, label = "") {
-  const parts = list.map((s) => (s.url ? link(s.url, `${s.source} ${s.text}`) : esc(`${s.source} ${s.text}`)));
-  if (wikiUrl) parts.push(link(`${wikiUrl}#Critical_reception`, "Reviews on Wikipedia"));
+  const { reviews, wiki } = splitWiki(list, wikiUrl);
+  const parts = reviews.map((s) => (s.url ? link(s.url, `${s.source} ${s.text}`) : esc(`${s.source} ${s.text}`)));
+  if (wiki) parts.push(wiki.text ? `${esc(wiki.text)} (${link(wiki.url, "Wikipedia")})` : link(wiki.url, "Reviews on Wikipedia"));
   return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${label ? `<b style="color:#666">${label}</b> ` : ""}${parts.join(" · ")}</div>` : "";
 }
 function deezer(href: string, spotify: string) {
