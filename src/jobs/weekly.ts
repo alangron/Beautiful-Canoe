@@ -482,7 +482,8 @@ export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewCh
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
 /** When Deezer misses started falling back to the artist's page; older misses are looked up again. */
-const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-22T12:00:00Z");
+// Misses saved by a run that started just before the artist-page fallback went live (22 Dec) are looked up again.
+const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-23T09:00:00Z");
 /** Releases found before this were matched on name alone, so they are looked up again. */
 const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
 
@@ -641,10 +642,17 @@ export async function runExtra(
     }
     const keys = [...wanted.keys()];
     const known = keys.length ? await db.select().from(covers).where(inArray(covers.key, keys)) : [];
-    // Misses are retried after a month. Misses from before the artist-page fallback get one more look straight away.
+    // Found covers are kept. A Deezer page without a cover is retried after a month; no Deezer page at all (the
+    // link is still a search) after a week. Misses from before the artist-page fallback get one more look straight away.
     const fresh = new Set(
       known
-        .filter((c) => c.coverUrl || (c.checkedAt > new Date(now.getTime() - 30 * DAY) && (c.deezerUrl || c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM)))
+        .filter(
+          (c) =>
+            c.coverUrl ||
+            (c.deezerUrl
+              ? c.checkedAt > new Date(now.getTime() - 30 * DAY)
+              : c.checkedAt > new Date(now.getTime() - 7 * DAY) && c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM),
+        )
         .map((c) => c.key),
     );
     for (const key of keys.filter((k) => !fresh.has(k)).slice(0, limits.covers)) {
