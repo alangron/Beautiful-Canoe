@@ -62,20 +62,28 @@ export async function createPrintOrder(
   f: Fetch = fetch,
 ): Promise<string> {
   const v5 = /^(sandbox|live)_/.test(key());
-  const base = prodigiBases()[0];
   const item = { sku: o.sku, sizing: "fillPrintArea", assets: [{ printArea: "default", url: o.fileUrl }] };
   const body = v5
     ? { submit: true, shippingMethod: "standard", merchantReference: o.reference, idempotencyKey: o.reference, recipient: o.recipient, items: [{ ...item, quantity: 1 }] }
     : { shippingMethod: "Standard", merchantReference: o.reference, idempotencyKey: o.reference, recipient: o.recipient, items: [{ ...item, copies: 1 }] };
-  const res = await f(`${base}/${v5 ? "orders" : "Orders"}`, {
-    method: "POST",
-    headers: { "X-API-Key": key(), "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Prodigi order failed: HTTP ${res.status} ${text.slice(0, 400)}`);
+  // A v4 key belongs to either the live or the sandbox host. The wrong host refuses it (401/403)
+  // without creating anything, so try the next one.
+  let text = "";
+  for (const base of prodigiBases()) {
+    const res = await f(`${base}/${v5 ? "orders" : "Orders"}`, {
+      method: "POST",
+      headers: { "X-API-Key": key(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    text = await res.text();
+    if (res.status === 401 || res.status === 403) continue;
+    if (!res.ok) throw new Error(`Prodigi order failed: HTTP ${res.status} ${text.slice(0, 400)}`);
+    break;
+  }
+  if (!text.trim().startsWith("{")) throw new Error(`Prodigi order failed: ${text.slice(0, 400) || "key refused by every host"}`);
   const j = JSON.parse(text);
+  if (j.statusCode === 401 || j.statusCode === 403) throw new Error(`Prodigi refused the key: ${text.slice(0, 200)}`);
   const id = j.order?.id ?? j.id;
   if (!id) throw new Error(`Prodigi order: no id in ${text.slice(0, 200)}`);
   return String(id);
