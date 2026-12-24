@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { albumColours, dominantColour, WADA_COLORS, WADA_COMBOS } from "@/lib/poster/palette";
 import { POSTER_H, POSTER_W, renderPoster, type RenderOptions } from "@/lib/poster/render";
 import type { PosterAlbum, PosterStyle } from "@/lib/poster/types";
+import { deezerIdOf } from "@/lib/poster/deezer-id";
+import { DELIVERY, PRICE, REGIONS, SIZE_LABEL, type Region } from "@/lib/print/catalogue";
 import s from "./poster.module.css";
 
 type Label = { title: string; artist: string; thumb: string | null };
@@ -41,7 +43,7 @@ function coverColour(src: string): Promise<string | null> {
   });
 }
 
-export function PosterMaker() {
+export function PosterMaker({ printsEnabled = false }: { printsEnabled?: boolean }) {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [picking, setPicking] = useState<Picking>(null);
   const [lfmUser, setLfmUser] = useState("");
@@ -49,6 +51,10 @@ export function PosterMaker() {
   const [lfmMsg, setLfmMsg] = useState("");
   const [style, setStyle] = useState<PosterStyle>("ivory");
   const [wada, setWada] = useState(0);
+  const [size, setSize] = useState<"a4" | "a3">("a3");
+  const [region, setRegion] = useState<Region>("uk");
+  const [ordering, setOrdering] = useState(false);
+  const [orderMsg, setOrderMsg] = useState("");
 
   const patch = (key: number, p: Partial<Slot>) => setSlots((ss) => ss.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
@@ -144,6 +150,31 @@ export function PosterMaker() {
     return i >= 0 ? palette.colours[i] : undefined;
   };
   const combo = WADA_COMBOS[palette.id - 1] ?? [];
+  const ids = ready.map((x) => deezerIdOf(x.data!.deezerUrl));
+  const canOrder = printsEnabled && ready.length > 0 && !loading && ids.every((n) => n != null);
+  const gbp = (p: number) => `£${(p / 100).toFixed(p % 100 ? 2 : 0)}`;
+
+  async function order() {
+    setOrdering(true);
+    setOrderMsg("");
+    try {
+      const res = await fetch("/api/poster/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ albums: ids, colours: palette.colours.slice(0, ready.length), style, size, region }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.url) {
+        window.location.assign(body.url);
+        return;
+      }
+      setOrderMsg(body.error ?? "Couldn't start the order. Try again.");
+    } catch {
+      setOrderMsg("Couldn't reach the server. Try again.");
+    }
+    setOrdering(false);
+  }
+
   const noLyrics = ready.length > 0 && ready.every((x) => x.data!.words == null);
 
   return (
@@ -251,6 +282,37 @@ export function PosterMaker() {
             ›
           </button>
         </div>
+
+        {printsEnabled ? (
+          <>
+            <h2 className={s.h}>Order a print</h2>
+            <div className={s.seg}>
+              {(["a4", "a3"] as const).map((k) => (
+                <button key={k} type="button" aria-pressed={size === k} onClick={() => setSize(k)}>
+                  {k.toUpperCase()} · {gbp(PRICE[k])}
+                </button>
+              ))}
+            </div>
+            <label className={s.note}>
+              Deliver to{" "}
+              <select className={s.select} value={region} onChange={(e) => setRegion(e.target.value as Region)}>
+                {(Object.keys(REGIONS) as Region[]).map((r) => (
+                  <option key={r} value={r}>
+                    {REGIONS[r].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className={s.note}>
+              {SIZE_LABEL[size]} on 310gsm archival art paper. {DELIVERY[region] ? `Delivery ${gbp(DELIVERY[region])}.` : "Delivery included."} Tax is worked out at
+              checkout.
+            </p>
+            <button type="button" className={s.add} disabled={!canOrder || ordering} onClick={() => void order()}>
+              {ordering ? "Opening checkout…" : `Order a print · ${gbp(PRICE[size] + DELIVERY[region])}`}
+            </button>
+            {orderMsg ? <p className={`${s.note} ${s.err}`}>{orderMsg}</p> : null}
+          </>
+        ) : null}
 
         <p className={s.note}>
           Tracks, lengths, tempo, popularity and covers from Deezer, with extra tempo data from{" "}
