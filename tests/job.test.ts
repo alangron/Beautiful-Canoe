@@ -288,6 +288,40 @@ describe("daily job and issue", () => {
     expect(asked).not.toContain("Geese – Next One"); // found once, not asked again
   });
 
+  it("looks upcoming albums up daily until they have a cover and their own Deezer page", async () => {
+    await addReader();
+    const page = "https://www.deezer.com/artist/1";
+    let deezer = { coverUrl: null as string | null, deezerUrl: page };
+    let archive: () => Promise<string | null> = async () => null;
+    const asked: string[] = [];
+    const src: Sources = {
+      ...fake,
+      releases: async (name) => (name === "Geese" ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
+      cover: async (_, title) => (asked.push(title), deezer),
+      releaseCover: async (id) => (expect(id).toBe("rg2"), archive()),
+    };
+    await runDaily(db, src, NOW);
+    const night = async (n: number) => {
+      asked.length = 0;
+      const at = new Date(NOW.getTime() + n * 86400000);
+      const { errors } = await runExtra(db, src, at);
+      const { cover, deezerUrl } = (await loadIssue(db, "tok", at))!.radar[0];
+      return { cover, deezerUrl, errors, asked: asked.includes("Next One") };
+    };
+    expect(await night(0)).toEqual({ cover: null, deezerUrl: page, errors: [], asked: true });
+    // The archive failing doesn't lose the Deezer page.
+    archive = async () => { throw new Error("down"); };
+    expect(await night(1)).toEqual({ cover: null, deezerUrl: page, errors: ["release cover Geese – Next One: down"], asked: true });
+    archive = async () => "https://caa/rg2.jpg";
+    expect(await night(2)).toEqual({ cover: "https://caa/rg2.jpg", deezerUrl: page, errors: [], asked: true });
+    // The cover is kept while waiting for the album's own page.
+    archive = async () => null;
+    expect(await night(3)).toEqual({ cover: "https://caa/rg2.jpg", deezerUrl: page, errors: [], asked: true });
+    deezer = { coverUrl: "https://c/next.jpg", deezerUrl: "https://www.deezer.com/album/9" };
+    expect(await night(4)).toEqual({ cover: "https://c/next.jpg", deezerUrl: "https://www.deezer.com/album/9", errors: [], asked: true });
+    expect(await night(5)).toMatchObject({ cover: "https://c/next.jpg", asked: false });
+  });
+
   it("stops the extra job cleanly when it runs out of time, leaving the rest for tomorrow", async () => {
     await addReader();
     let asked = 0;

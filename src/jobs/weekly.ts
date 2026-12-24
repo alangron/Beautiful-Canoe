@@ -5,6 +5,7 @@ import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
 import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
 import { type DeezerAlbum, deezerAlbum, type DeezerStarter, deezerStarters } from "@/lib/deezer";
+import { releaseCover } from "@/lib/cover-art";
 import { coverKey, shownAlbums } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
 import { deleteUnconfirmed } from "@/lib/confirm";
@@ -64,6 +65,8 @@ export type Sources = {
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
   /** An album's cover and Deezer page. Optional (Deezer). */
   cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
+  /** A new or upcoming release's cover by its MusicBrainz id, for those Deezer has no cover for. Optional (Cover Art Archive). */
+  releaseCover?: (releaseGroupId: string) => Promise<string | null>;
   /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
   releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
   /** Last.fm similar artists, for "If you like X" and "New to you" (the discover job). Optional. */
@@ -114,6 +117,7 @@ export const liveSources: Sources = {
     await sleep(150);
     return deezerAlbum(artist, title);
   },
+  releaseCover: (id) => releaseCover(id),
   topAlbums: (user) => userTopAlbums(user),
   topAlbumsYear: (user) => userTopAlbums(user, fetch, "12month"),
   similar: (name) => similarArtists(name),
@@ -514,7 +518,7 @@ const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
  *    30 days ago to 10 weeks ahead, once a week per artist.
  * 2. Reception: look up the reviews (Wikipedia ratings box) of releases out in the
  *    past three weeks, every two days, since reviews keep arriving.
- * 3. Covers and Deezer pages for the albums readers' issues show.
+ * 3. Covers and Deezer pages for the albums readers' issues show, looked up daily around release day until found.
  * Each step has its own share of the time (EXTRA_SHARES), so a slow one can't shut out the others.
  */
 export async function runExtra(
@@ -653,7 +657,7 @@ export async function runExtra(
 
   await db.delete(releases).where(lt(releases.date, iso(now.getTime() - 60 * DAY)));
 
-  // Covers and real Deezer pages for the albums readers' issues show. Misses are retried after a month.
+  // Covers and real Deezer pages for the albums readers' issues show.
   if (src.cover) {
     const wanted = new Map<string, { artist: string; title: string }>();
     for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
@@ -662,24 +666,50 @@ export async function runExtra(
     }
     const keys = [...wanted.keys()];
     const known = keys.length ? await db.select().from(covers).where(inArray(covers.key, keys)) : [];
-    // Found covers are kept. A Deezer page without a cover is retried after a month; no Deezer page at all (the
+    // Upcoming albums, and those out in the past 30 days: Deezer often adds these late.
+    const newReleases = new Map(
+      (
+        await db
+          .select({ id: releases.id, title: releases.title, artist: artists.name })
+          .from(releases)
+          .innerJoin(artists, eq(releases.artistKey, artists.key))
+          .where(sql`${releases.date} >= ${from}`)
+      ).map((r) => [coverKey(r.artist, r.title), r.id]),
+    );
+    const before = new Map(known.map((c) => [c.key, c]));
+    // New releases are looked up daily until they have both a cover and their own Deezer page.
+    // For the rest, found covers are kept. A Deezer page without a cover is retried after a month; no Deezer page at all (the
     // link is still a search) after a week. Misses from before the artist-page fallback get one more look straight away.
     const fresh = new Set(
       known
-        .filter(
-          (c) =>
+        .filter((c) => {
+          if (newReleases.has(c.key)) return (c.coverUrl && c.deezerUrl?.includes("/album/")) || c.checkedAt > new Date(now.getTime() - DAY / 2);
+          return (
             c.coverUrl ||
             (c.deezerUrl
               ? c.checkedAt > new Date(now.getTime() - 30 * DAY)
-              : c.checkedAt > new Date(now.getTime() - 7 * DAY) && c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM),
-        )
+              : c.checkedAt > new Date(now.getTime() - 7 * DAY) && c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM)
+          );
+        })
         .map((c) => c.key),
     );
-    for (const key of keys.filter((k) => !fresh.has(k)).slice(0, limits.covers)) {
+    // Never looked up first, then the longest ago, so daily retries can't crowd out other albums.
+    const lastChecked = (k: string) => before.get(k)?.checkedAt.getTime() ?? 0;
+    const toCheck = keys.filter((k) => !fresh.has(k)).sort((x, y) => lastChecked(x) - lastChecked(y));
+    for (const key of toCheck.slice(0, limits.covers)) {
       const a = wanted.get(key)!;
       if (timeUp("covers")) break;
       try {
-        const found = await src.cover(a.artist, a.title);
+        const { coverUrl, deezerUrl } = await src.cover(a.artist, a.title);
+        const found = { coverUrl: coverUrl ?? before.get(key)?.coverUrl ?? null, deezerUrl };
+        const releaseId = newReleases.get(key);
+        if (!found.coverUrl && releaseId && src.releaseCover) {
+          // A failure here must not lose the Deezer page.
+          found.coverUrl = await src.releaseCover(releaseId).catch((e) => {
+            report.errors.push(`release cover ${a.artist} – ${a.title}: ${(e as Error).message}`);
+            return null;
+          });
+        }
         await db
           .insert(covers)
           .values({ key, ...found, checkedAt: now })

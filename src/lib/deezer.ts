@@ -2,7 +2,15 @@ import { artistKey } from "./text";
 
 export type DeezerAlbum = { coverUrl: string | null; deezerUrl: string | null };
 
-type Hit = { title?: string; link?: string; cover_medium?: string; artist?: { name?: string } };
+type Hit = { title?: string; link?: string; cover_medium?: string | null; md5_image?: string; artist?: { name?: string } };
+
+/**
+ * An album's 250px cover. Until release day Deezer leaves the cover links empty, but still gives the picture's id,
+ * which is where its own /album/<id>/image address leads.
+ */
+const coverOf = (h: { cover_medium?: string | null; md5_image?: string }) =>
+  h.cover_medium ||
+  (/^[0-9a-f]{32}$/.test(h.md5_image ?? "") ? `https://cdn-images.dzcdn.net/images/cover/${h.md5_image}/250x250-000000-80-0-0.jpg` : null);
 
 /** Strip edition noise so "Album (Deluxe)" matches "Album". */
 const core = (t: string) => artistKey(t.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "));
@@ -23,7 +31,7 @@ export async function deezerAlbum(artist: string, title: string, f: typeof fetch
   const a = artistKey(artist);
   const t = core(title);
   const hit = hits.find((h) => artistKey(h.artist?.name ?? "") === a && core(h.title ?? "") === t);
-  if (hit) return { coverUrl: hit.cover_medium ?? null, deezerUrl: hit.link ?? null };
+  if (hit) return { coverUrl: coverOf(hit), deezerUrl: hit.link ?? null };
   // Album not on Deezer: link the artist's page instead. A Deezer search link opens the app on its home screen.
   return { coverUrl: null, deezerUrl: await deezerArtist(artist, f) };
 }
@@ -44,7 +52,7 @@ export async function deezerArtist(artist: string, f: typeof fetch = fetch): Pro
 /** An album by an act on a bill, with its release date, cover and Deezer page. */
 export type DeezerStarter = { title: string; date: string | null } & DeezerAlbum;
 
-type Release = { title?: string; record_type?: string; release_date?: string; link?: string; cover_medium?: string };
+type Release = { title?: string; record_type?: string; release_date?: string; link?: string; cover_medium?: string | null; md5_image?: string };
 const REISSUE = /[([][^)\]]*(deluxe|edition|remaster|expanded|anniversary|bonus|version|instrumental|remix)[^)\]]*[)\]]|\s-\s(deluxe|remaster)/i;
 const MAX_STARTERS = 6;
 
@@ -80,7 +88,7 @@ export async function deezerStarters(artist: string, popular: string[], f: typeo
       // Editions of one album: the plain title, and the earliest date, so a reissue doesn't look like a new album.
       const plain = !cur || (REISSUE.test(cur.title) && !REISSUE.test(r.title!));
       const first = cur?.date && (!date || cur.date < date) ? cur.date : date;
-      if (plain) byTitle.set(key, { title: r.title!, date: first, coverUrl: r.cover_medium ?? null, deezerUrl: r.link ?? null });
+      if (plain) byTitle.set(key, { title: r.title!, date: first, coverUrl: coverOf(r), deezerUrl: r.link ?? null });
       else cur.date = first;
     }
     const newest = [...byTitle.values()].filter((s) => !REISSUE.test(s.title)).sort((x, y) => (y.date ?? "").localeCompare(x.date ?? ""))[0];

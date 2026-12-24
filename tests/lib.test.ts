@@ -237,6 +237,7 @@ describe("notAnAlbum", () => {
 
 import { mergeSameStory } from "@/lib/issue";
 import { feedImage } from "@/lib/news";
+import { releaseCover } from "@/lib/cover-art";
 import { deezerAlbum } from "@/lib/deezer";
 
 describe("mergeSameStory", () => {
@@ -271,6 +272,15 @@ describe("feedImage", () => {
   });
 });
 
+describe("releaseCover", () => {
+  it("gives the cover's address only when the archive has one", async () => {
+    const f = (status: number) => (async () => new Response(null, { status })) as unknown as typeof fetch;
+    expect(await releaseCover("rg1", f(307))).toBe("https://coverartarchive.org/release-group/rg1/front-250");
+    expect(await releaseCover("rg1", f(404))).toBeNull();
+    await expect(releaseCover("rg1", f(503))).rejects.toThrow("503");
+  });
+});
+
 describe("deezerAlbum", () => {
   it("only accepts a hit whose artist and title match", async () => {
     const body = { data: [
@@ -280,6 +290,14 @@ describe("deezerAlbum", () => {
     const f = (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
     expect(await deezerAlbum("Modern Woman", "Johnny's Dreamworld", f)).toEqual({ coverUrl: "https://c/2.jpg", deezerUrl: "https://www.deezer.com/album/2" });
     expect(await deezerAlbum("Modern Woman", "Other Album", f)).toEqual({ coverUrl: null, deezerUrl: null });
+  });
+
+  it("finds the cover of an album that isn't out yet, when Deezer only gives the picture's id", async () => {
+    const hit = { title: "Next One", link: "https://www.deezer.com/album/3", cover_medium: null, artist: { name: "Geese" } };
+    const f = (md5_image: string) => (async () => new Response(JSON.stringify({ data: [{ ...hit, md5_image }] }))) as unknown as typeof fetch;
+    const id = "1cbb00435a17954b16fb3528fec7ec66";
+    expect((await deezerAlbum("Geese", "Next One", f(id))).coverUrl).toBe(`https://cdn-images.dzcdn.net/images/cover/${id}/250x250-000000-80-0-0.jpg`);
+    expect((await deezerAlbum("Geese", "Next One", f(""))).coverUrl).toBeNull();
   });
 
   it("falls back to the artist's own page when the album isn't on Deezer", async () => {
