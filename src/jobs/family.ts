@@ -1,6 +1,7 @@
 import { desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import type { FamilyCandidate } from "@/lib/family";
+import { savedScores } from "@/lib/acclaim";
 import { albumKey, type ArtistInfo } from "@/lib/lastfm";
 import { OutOfTime } from "@/lib/musicbrainz";
 import { type AnyDb, liveSources, type Sources } from "./weekly";
@@ -112,7 +113,7 @@ export async function reviewFamily(
           year: found?.year ?? null,
           studio: found?.studio ?? null,
           acclaimed: found?.acclaimed ?? false,
-          scores: (found?.scores ?? []).map(({ source, text, url }) => ({ source, text, url })),
+          scores: savedScores(found),
           wikiUrl: found?.wikiUrl ?? null,
           checkedAt: opts.now,
         });

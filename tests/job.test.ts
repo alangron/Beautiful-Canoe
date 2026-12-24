@@ -66,6 +66,7 @@ const fake: Sources = {
       year: 2023,
       studio: true,
       acclaimed: !!score,
+      highlights: [],
       scores: score ? [{ source: "Pitchfork", text: `${score}/10`, value: score, outOf: 10, url: `https://pitchfork.com/${album}` }] : [],
     };
   },
@@ -298,6 +299,25 @@ describe("daily job and issue", () => {
     const next = await runExtra(db, slow, new Date(NOW.getTime() + 86400000));
     expect(asked).toBeGreaterThan(0);
     expect(next.errors).toEqual([]);
+  });
+
+  it("leaves time for reviews and covers when release lookups are slow", async () => {
+    await addReader();
+    const src: Sources = {
+      ...fake,
+      cover: async () => ({ coverUrl: "https://c/x.jpg", deezerUrl: "https://www.deezer.com/album/1" }),
+    };
+    await runDaily(db, src, NOW);
+    await db.insert(schema.releases).values({ id: "r1", artistKey: "geese", title: "Getting Killed", type: "Album", date: "2026-11-25" });
+    let asked = 0;
+    const budget = 4000;
+    // One lookup uses up the releases share (65%) and no more.
+    const slow: Sources = { ...src, releases: async () => (asked++, await new Promise((r) => setTimeout(r, budget * 0.66)), []) };
+    const extra = await runExtra(db, slow, NOW, DEFAULT_EXTRA_LIMITS, budget);
+    expect(asked).toBe(1);
+    expect(extra.errors).toEqual(["stopped at releases: out of time, the rest carries over to tomorrow"]);
+    expect(extra.reviewed).toBe(1);
+    expect(extra.covers).toBeGreaterThan(0);
   });
 
   it("picks acts with an acclaimed album playing the home city, followed or not", async () => {

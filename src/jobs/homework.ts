@@ -1,5 +1,6 @@
 import { and, eq, gte, inArray, isNull } from "drizzle-orm";
 import * as schema from "@/db/schema";
+import { savedScores } from "@/lib/acclaim";
 import { coverKey } from "@/lib/issue";
 import { albumKey } from "@/lib/lastfm";
 import { billedEvents } from "@/lib/homework";
@@ -67,10 +68,9 @@ export async function runHomework(db: AnyDb, src: Sources = liveSources, now = n
           // A failed review lookup only costs the scores; the album can still be suggested.
           try {
             const r = await src.acclaim(a.name, al.title);
-            const scores = (r?.scores ?? []).map(({ source, text, url }) => ({ source, text, url }));
             await db
               .update(albums)
-              .set({ year: r?.year ?? null, studio: r?.studio ?? null, acclaimed: r?.acclaimed ?? false, scores, wikiUrl: r?.wikiUrl ?? null, checkedAt: now })
+              .set({ year: r?.year ?? null, studio: r?.studio ?? null, acclaimed: r?.acclaimed ?? false, scores: savedScores(r), wikiUrl: r?.wikiUrl ?? null, checkedAt: now })
               .where(eq(albums.key, al.key));
             report.reviewed++;
           } catch (e) {

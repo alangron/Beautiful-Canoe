@@ -1,6 +1,7 @@
 import { type Homework, HOMEWORK_TITLE, homeworkAnchor, homeworkItems, homeworkOthers } from "@/lib/homework";
 import type { ReactNode } from "react";
 import { setGoing } from "@/app/actions";
+import { splitWiki } from "@/lib/highlights";
 import type { GigRow, Headline, Issue, ReleaseRow } from "@/lib/issue";
 import { type RecItem, type RecText, recommendations } from "@/lib/recommendations";
 
@@ -64,20 +65,21 @@ type ScoreList = { source: string; text: string; url: string | null }[];
 
 /** The reviews behind an album's acclaim, one per line, as the personal issue shows them. */
 function AcclaimedBy({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | null }) {
-  if (!scores.length && !wikiUrl) return null;
+  const { reviews, wiki } = splitWiki(scores, wikiUrl);
+  if (!reviews.length && !wiki) return null;
   return (
     <>
       <div className="lbl">Acclaimed by</div>
       <ul className="revs">
-        {scores.map((sc) => (
+        {reviews.map((sc) => (
           <li key={sc.source}>
             {sc.url ? <a href={sc.url}>{sc.source}</a> : sc.source}
             {sc.text && sc.text !== "review" ? ` · ${sc.text}` : " · review"}
           </li>
         ))}
-        {wikiUrl && (
+        {wiki && (
           <li>
-            <a href={`${wikiUrl}#Critical_reception`}>Wikipedia</a> · reviews round-up
+            <a href={wiki.url}>Wikipedia</a> · {wiki.text ?? "what the critics said"}
           </li>
         )}
       </ul>
@@ -100,19 +102,26 @@ function GoingButton({ token, gigId, going }: { token: string; gigId: string; go
 }
 
 function ScoreLinks({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | null }) {
-  if (!scores.length && !wikiUrl) return null;
+  const { reviews, wiki } = splitWiki(scores, wikiUrl);
+  if (!reviews.length && !wiki) return null;
   return (
     <div className="scores">
-      {scores.map((sc, i) => (
+      {reviews.map((sc, i) => (
         <span key={sc.source}>
           {i > 0 && " · "}
           {sc.url ? <a href={sc.url}>{`${sc.source} ${sc.text}`}</a> : `${sc.source} ${sc.text}`}
         </span>
       ))}
-      {wikiUrl && (
+      {wiki && (
         <>
-          {scores.length > 0 && " · "}
-          <a href={`${wikiUrl}#Critical_reception`}>Reviews on Wikipedia</a>
+          {reviews.length > 0 && " · "}
+          {wiki.text ? (
+            <>
+              {wiki.text} (<a href={wiki.url}>Wikipedia</a>)
+            </>
+          ) : (
+            <a href={wiki.url}>Reviews on Wikipedia</a>
+          )}
         </>
       )}
     </div>

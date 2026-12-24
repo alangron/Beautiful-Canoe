@@ -1,5 +1,6 @@
 import { type City, cityByKey, matchCity } from "./cities";
 import type { Relative } from "./family";
+import { WIKI_SOURCE } from "./highlights";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { artistKey } from "./text";
 import { type AffiliateRule, ticketLink } from "./tickets";
@@ -191,12 +192,15 @@ export function notAnAlbum(title: string): boolean {
 }
 
 /** 1 when an outlet made the album a pick (Best New Music, Album of the Week, a classic). */
-const editorsPick = (al: { scores: { text: string }[] }) =>
-  al.scores.some((s) => /best new music|album of the week|classic/i.test(s.text)) ? 1 : 0;
+const editorsPick = (al: IssueAlbum) =>
+  al.scores.some((s) => s.source !== WIKI_SOURCE && /best new music|album of the week|classic/i.test(s.text)) ? 1 : 0;
+
+/** Wikipedia's line of highlights isn't a review. */
+const reviewCount = (al: IssueAlbum) => al.scores.filter((s) => s.source !== WIKI_SOURCE).length;
 
 /** Sorts an artist's acclaimed albums by where to start: editors' picks, then most reviewed, then newest. */
 export const startHere = (x: IssueAlbum, y: IssueAlbum) =>
-  editorsPick(y) - editorsPick(x) || y.scores.length - x.scores.length || (y.year ?? 0) - (x.year ?? 0);
+  editorsPick(y) - editorsPick(x) || reviewCount(y) - reviewCount(x) || (y.year ?? 0) - (x.year ?? 0);
 
 export type IssueAlbum = {
   key: string;

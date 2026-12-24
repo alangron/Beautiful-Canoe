@@ -1,3 +1,4 @@
+import { albumHighlights, WIKI_SOURCE } from "./highlights";
 import { artistKey } from "./text";
 
 /**
@@ -16,6 +17,8 @@ export type Acclaim = {
   year: number | null;
   studio: boolean;
   scores: Score[]; // only the scores that meet the bar
+  /** Prizes, list placings and top marks worth quoting, for an acclaimed album. */
+  highlights: string[];
   acclaimed: boolean;
 };
 
@@ -159,8 +162,20 @@ export function parseAlbumPage(title: string, wikitext: string, artist: string):
     year,
     studio,
     scores: good,
+    highlights: good.length ? albumHighlights(wikitext) : [],
     acclaimed: good.length > 0,
   };
+}
+
+/** When highlights were first read; acclaimed albums checked before this are looked up again. */
+export const HIGHLIGHTS_FROM = new Date("2026-12-28T00:00:00Z");
+
+/** The scores as saved with an album: source, text and link, plus one Wikipedia line when it has highlights. */
+export function savedScores(found: Acclaim | null): { source: string; text: string; url: string | null }[] {
+  if (!found) return [];
+  const saved: { source: string; text: string; url: string | null }[] = found.scores.map(({ source, text, url }) => ({ source, text, url }));
+  if (found.highlights?.length) saved.push({ source: WIKI_SOURCE, text: found.highlights.join("; "), url: found.wikiUrl });
+  return saved;
 }
 
 // ---------- fetching ----------
