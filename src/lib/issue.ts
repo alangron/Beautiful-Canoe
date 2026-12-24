@@ -173,6 +173,19 @@ export function mergeSameStory(heads: Headline[]): Headline[] {
   });
 }
 
+/**
+ * At most `max` items naming any one artist, in the order given (best first). An item naming
+ * several artists counts towards each of them, and is left out if any is already at the limit.
+ */
+export function limitPerArtist(items: Headline[], max: number): Headline[] {
+  const count = new Map<string, number>();
+  return items.filter((h) => {
+    if (h.artistKeys.some((k) => (count.get(k) ?? 0) >= max)) return false;
+    h.artistKeys.forEach((k) => count.set(k, (count.get(k) ?? 0) + 1));
+    return true;
+  });
+}
+
 /** Compilations, live albums, box sets and soundtracks: not where to start with an act. */
 export function notAnAlbum(title: string): boolean {
   return /greatest hits|best of|\blive (at|in|from|[0-9])|\blive$|anthology|collection|sessions|volumes|box set|b-sides|rarities|demos|singles|soundtrack|\bost\b|1[0-9]{3}\s*[-–]\s*[0-9]|[0-9]{2}\s*[-–]\s*[’']?[0-9]{2}/i.test(title);
@@ -293,6 +306,9 @@ export const GAPS_PER_ISSUE = 3;
 export const RADAR_DAYS = 365;
 export const OUT_NOW_DAYS = 14;
 export const WATCH_DAYS = 14;
+/** One artist can't fill an issue: at most this many headlines (lead story included) and this many Watch items each. */
+export const NEWS_PER_ARTIST = 2;
+export const WATCH_PER_ARTIST = 1;
 export const PICKS_DAYS = 182;
 export const PICKS_PER_ISSUE = 8;
 /** If you like X: from the reader's top LIKE_TOP_ARTISTS artists, Last.fm match at least LIKE_MIN_MATCH, up to LIKE_PER_ISSUE gigs. */
@@ -472,14 +488,13 @@ export function buildIssue(input: {
   const newsSince = now.getTime() - NEWS_DAYS * DAY;
   const all: Headline[] = [];
   const watchSince = now.getTime() - WATCH_DAYS * DAY;
-  const watch: Headline[] = [];
+  const videos: Headline[] = [];
   for (const art of input.articles) {
     if (art.kind === "video") {
       if (art.publishedAt.getTime() < watchSince || art.publishedAt.getTime() > now.getTime()) continue;
       const keys = art.artistKeys.filter(mine).sort((a, b) => weight.get(b)! - weight.get(a)!);
       if (!keys.length) continue;
-      watch.push({ artistKeys: keys, artists: keys.map(nameOf), title: art.title, url: art.url, source: art.source, date: art.publishedAt, summary: art.summary ?? null });
-      keys.forEach((k) => covered.add(k));
+      videos.push({ artistKeys: keys, artists: keys.map(nameOf), title: art.title, url: art.url, source: art.source, date: art.publishedAt, summary: art.summary ?? null });
       continue;
     }
     if (art.publishedAt.getTime() < newsSince || art.publishedAt.getTime() > now.getTime()) continue;
@@ -496,13 +511,18 @@ export function buildIssue(input: {
       summary: art.summary ?? null,
       image: art.imageUrl ?? null,
     });
-    keys.forEach((k) => covered.add(k));
   }
-  const stories = mergeSameStory(all);
+  const merged = mergeSameStory(all);
 
   // Lead story: the headline about the reader's most-played artist, newest first on ties. It isn't repeated below.
   const topWeight = (h: Headline) => weight.get(h.artistKeys[0]) ?? 0;
-  const lead = [...stories].sort((a, b) => topWeight(b) - topWeight(a) || b.date.getTime() - a.date.getTime())[0] ?? null;
+  const lead = [...merged].sort((a, b) => topWeight(b) - topWeight(a) || b.date.getTime() - a.date.getTime())[0] ?? null;
+  // After the lead, an artist's biggest stories (run by the most outlets) are kept first, then the newest.
+  const outlets = (h: Headline) => h.also?.length ?? 0;
+  const byImportance = merged
+    .filter((h) => h !== lead)
+    .sort((a, b) => outlets(b) - outlets(a) || b.date.getTime() - a.date.getTime());
+  const stories = limitPerArtist(lead ? [lead, ...byImportance] : byImportance, NEWS_PER_ARTIST);
   for (const h of stories) {
     if (h === lead) continue;
     const sk = sectionKeyFor(h.artistKeys[0]);
@@ -546,7 +566,8 @@ export function buildIssue(input: {
     (isNew ? justAnnounced : comingUp).push(row);
   }
 
-  watch.sort((a, b) => b.date.getTime() - a.date.getTime());
+  const watch = limitPerArtist(videos.sort((a, b) => b.date.getTime() - a.date.getTime()), WATCH_PER_ARTIST);
+  [...stories, ...watch].forEach((h) => h.artistKeys.forEach((k) => covered.add(k)));
 
   // Release radar and out-now albums by the reader's artists.
   const radarUntil = new Date(now.getTime() + RADAR_DAYS * DAY).toISOString().slice(0, 10);

@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -229,6 +230,28 @@ describe("family jobs", () => {
     expect(await runDiscover(db, src, NOW)).toMatchObject({ family: 1, errors: [] });
     expect((await loadIssue(db, "tok", NOW))!.familyTree.map((p) => p.artist)).toEqual(["Mutoid Man"]);
     expect(await runFamily(db, src, NOW)).toMatchObject({ checked: 2, left: 0 });
+  });
+
+  it("tops up a short week, looking up reviews of linked acts nobody follows", async () => {
+    await runFamily(db, src, NOW);
+    expect(await runDiscover(db, { ...src, artistAlbums: async () => [], acclaim: async () => null } as Sources, NOW)).toMatchObject({ family: 1 });
+    const links = ["Mutoid Man", "Killer Be Killed", "Obscure"].map((n) => link(n, [person("Ben Koller")]));
+    await db.update(schema.artistFamilies).set({ links }).where(eq(schema.artistFamilies.artistKey, "converge"));
+    const asked: string[] = [];
+    const later = {
+      ...src,
+      artistInfo: async (n: string) => ({ listeners: n === "Obscure" ? 50 : 90_000, tags: [], plays: 0 }),
+      artistAlbums: async () => ["Reluctant Hero", "Demo"],
+      acclaim: async (a: string, t: string) => {
+        asked.push(`${a}: ${t}`);
+        return { wikiTitle: t, wikiUrl: "https://w", year: 2020, studio: true, acclaimed: t !== "Demo", scores: t === "Demo" ? [] : [{ source: "Metacritic", text: "80/100", value: 80, outOf: 100, url: null }] };
+      },
+    } as unknown as Sources;
+    const thursday = new Date(NOW.getTime() + 5 * 86_400_000);
+    expect(await runDiscover(db, later, thursday)).toMatchObject({ family: 1, familyReviewed: 1, errors: [] });
+    expect((await loadIssue(db, "tok", thursday))!.familyTree.map((p) => `${p.artist}: ${p.album.title}`)).toEqual(["Mutoid Man: Debut", "Killer Be Killed: Reluctant Hero"]);
+    expect(await runDiscover(db, later, thursday)).toMatchObject({ family: 0, familyReviewed: 0 });
+    expect(asked).toEqual(["Killer Be Killed: Reluctant Hero", "Killer Be Killed: Demo"]); // once only
   });
 
   it("carries on past a failed lookup, but gives up when MusicBrainz is down", async () => {
