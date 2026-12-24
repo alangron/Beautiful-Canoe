@@ -27,7 +27,7 @@ import {
   type WeightedArtist,
 } from "@/lib/lastfm";
 import type { FamilyLink } from "@/lib/family";
-import { albumIsBy, artistFamily, bandCore, artistReleases, type FoundRelease } from "@/lib/musicbrainz";
+import { albumIsBy, artistFamily, bandCore, artistReleases, type FoundRelease, spotifyAlbum } from "@/lib/musicbrainz";
 import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -66,6 +66,8 @@ export type Sources = {
   cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
   /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
   releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
+  /** An album's Spotify page, null when unknown (the Spotify job). Optional (MusicBrainz). */
+  spotify?: (artist: string, title: string) => Promise<string | null>;
   /** Last.fm similar artists, for "If you like X" and "New to you" (the discover job). Optional. */
   similar?: (name: string) => Promise<{ name: string; match: number }[]>;
   /** An artist's Last.fm listeners and tags and a user's plays of them, null if unknown, for "New to you". Optional. */
@@ -114,6 +116,7 @@ export const liveSources: Sources = {
     await sleep(150);
     return deezerAlbum(artist, title);
   },
+  spotify: (artist, title) => spotifyAlbum(artist, title),
   topAlbums: (user) => userTopAlbums(user),
   topAlbumsYear: (user) => userTopAlbums(user, fetch, "12month"),
   similar: (name) => similarArtists(name),
