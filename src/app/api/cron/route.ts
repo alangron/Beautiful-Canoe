@@ -3,6 +3,7 @@ import { runArchive } from "@/jobs/archive";
 import { runDiscover } from "@/jobs/discover";
 import { runFamily } from "@/jobs/family";
 import { runHomework } from "@/jobs/homework";
+import { runSpotify } from "@/jobs/spotify";
 import { runDaily, runExtra } from "@/jobs/weekly";
 import { logged } from "@/lib/job-log";
 
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   // part=discover: Last.fm similar artists and each reader's weekly "New to you" and "Family tree" artists.
   // part=family: who the people in each followed artist also play with (MusicBrainz), for "Family tree".
   // part=homework: albums by the acts on bills readers are going to soon.
+  // part=spotify: Spotify pages for the albums in readers' issues (MusicBrainz).
   const part = new URL(request.url).searchParams.get("part");
   const db = getDb();
   const report =
@@ -31,6 +33,8 @@ export async function GET(request: Request) {
             ? await logged(db, "family", () => runFamily(db))
             : part === "homework"
               ? await logged(db, "homework", () => runHomework(db))
-              : await logged(db, "daily", () => runDaily(db));
+              : part === "spotify"
+                ? await logged(db, "spotify", () => runSpotify(db))
+                : await logged(db, "daily", () => runDaily(db));
   return Response.json(report);
 }

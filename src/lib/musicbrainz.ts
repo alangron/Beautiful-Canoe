@@ -277,3 +277,64 @@ export async function bandCore(mbid: string, f: typeof fetch = fetch): Promise<S
   if (!act) throw new Error("MusicBrainz sent an unreadable reply");
   return corePeople(act);
 }
+
+// ---------- Spotify links ----------
+
+type MbRelease = {
+  title?: string;
+  status?: string | null;
+  date?: string;
+  country?: string | null;
+  disambiguation?: string;
+  relations?: { ended?: boolean; url?: { resource?: string } }[];
+};
+
+/** A title without its edition: "Album (Deluxe)" is "Album". */
+const plainTitle = (t: string) => t.replace(/\s*[([][^)\]]*[)\]]\s*/g, " ").trim() || t;
+/** Release countries that include the UK: worldwide, Europe and the UK itself. */
+const UK_REGIONS = ["XW", "XE", "GB"];
+
+/** The Spotify page of the release closest to the plain album as sold in the UK. */
+export function pickSpotify(releases: MbRelease[]): string | null {
+  const found = releases.flatMap((r) =>
+    (r.relations ?? []).flatMap((rel) => {
+      const id = /^https?:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?album\/([A-Za-z0-9]{22})/.exec(rel.url?.resource ?? "")?.[1];
+      if (!id || rel.ended) return [];
+      const note = `${r.title ?? ""} ${r.disambiguation ?? ""}`;
+      const penalty =
+        (r.status && r.status !== "Official" ? 8 : 0) +
+        (/\b(clean|censored|edited|instrumental)\b/i.test(note) ? 4 : 0) +
+        (r.country && !UK_REGIONS.includes(r.country) ? 2 : 0) +
+        (plainTitle(r.title ?? "") !== r.title || r.disambiguation ? 1 : 0);
+      return [{ url: `https://open.spotify.com/album/${id}`, penalty, date: r.date || "9999" }];
+    }),
+  );
+  return found.sort((a, b) => a.penalty - b.penalty || a.date.localeCompare(b.date))[0]?.url ?? null;
+}
+
+/**
+ * An album's Spotify page, from the streaming links MusicBrainz keeps for each release. Artist and title must both
+ * match. Null when there's no link, or when the artist has several albums of that title and it can't tell which is meant.
+ */
+export async function spotifyAlbum(artist: string, title: string, f: typeof fetch = fetch, wait: () => Promise<void> = pause): Promise<string | null> {
+  const plain = plainTitle(title);
+  const bare = (s?: string) => artistKey(s ?? "").replace(/\band /g, "");
+  await wait();
+  const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>("release-group", { query: `releasegroup:${quoted(plain)} AND artist:${quoted(artist)}~2`, limit: "25" }, f);
+  if (!body) throw new Error("MusicBrainz sent an unreadable reply");
+  const groups = (body["release-groups"] ?? []).filter(
+    (g) =>
+      g["primary-type"] !== "Single" &&
+      artistKey(plainTitle(g.title ?? "")) === artistKey(plain) &&
+      (g["artist-credit"] ?? []).some((c) => bare(c.artist?.name) === bare(artist) || bare(c.name) === bare(artist)),
+  );
+  // A studio album first, then an EP, then live albums and compilations.
+  const rank = (g: MbReleaseGroup) => (g["secondary-types"]?.length ? 2 : g["primary-type"] === "Album" ? 0 : 1);
+  const best = Math.min(...groups.map(rank));
+  const same = groups.filter((g) => rank(g) === best);
+  if (same.length !== 1) return null;
+  await wait();
+  const releases = await mbGet<{ releases?: MbRelease[] }>("release", { "release-group": same[0].id, inc: "url-rels", limit: "100" }, f);
+  if (!releases) throw new Error("MusicBrainz sent an unreadable reply");
+  return pickSpotify(releases.releases ?? []);
+}
