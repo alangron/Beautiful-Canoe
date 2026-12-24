@@ -67,6 +67,12 @@ describe("albumHighlights", () => {
 }}`;
     expect(albumHighlights(page("", box))).toEqual(["5/5 from The Guardian and NME"]);
   });
+  it("settles for four stars only when there is nothing better", () => {
+    const box = (score: string) => `{{Music ratings\n| MC = 80/100\n| rev1 = [[AllMusic]]\n| rev1score = {{Rating|${score}|5}}\n}}`;
+    expect(albumHighlights(page("", box("4")))).toEqual(["4/5 from AllMusic"]);
+    expect(albumHighlights(page("", box("3.5")))).toEqual([]);
+    expect(albumHighlights(page("", box("4") + "\n" + TABLE))).toEqual(["No. 22 in Rolling Stone’s “100 Best Albums of the 2010s”"]);
+  });
   it("counts the critics when Metacritic called it universal acclaim", () => {
     const text = 'At [[Metacritic]], the album has a score of 88 based on 36 reviews, indicating "universal acclaim".<ref name="mc" />';
     expect(albumHighlights(page("", text))).toEqual(["“universal acclaim” from 36 critics on Metacritic"]);
@@ -81,6 +87,9 @@ describe("saving and showing highlights", () => {
     const { reviews, wiki } = splitWiki(saved, "https://en.wikipedia.org/wiki/Test");
     expect(reviews.map((s) => s.source)).toEqual(["Metacritic"]);
     expect(wiki).toEqual({ url: "https://en.wikipedia.org/wiki/Test#Critical_reception", text: "5/5 from AllMusic" });
+  });
+  it("shows no Wikipedia line when there is nothing to quote", () => {
+    expect(splitWiki([{ source: "Pitchfork", text: "8/10", url: null }], "https://en.wikipedia.org/wiki/Test").wiki).toBeNull();
   });
   it("adds nothing for an album that isn't acclaimed", () => {
     expect(savedScores(parseAlbumPage("Test", page("", box("60/100")), "Someone"))).toEqual([]);

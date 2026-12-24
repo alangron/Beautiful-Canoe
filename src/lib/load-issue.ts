@@ -4,6 +4,7 @@ import { cityByKey } from "./cities";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
+import { albumKey } from "./lastfm";
 import { artistKey } from "./text";
 import { affiliateRules } from "./tickets";
 
@@ -99,6 +100,12 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     .from(readerFamilyPicks)
     .where(and(eq(readerFamilyPicks.readerId, reader.id), eq(readerFamilyPicks.week, isoDay(issueSaturday(now).getTime()))))
     .orderBy(readerFamilyPicks.position);
+  // Picks are saved with the reviews known at the time. Show today's, where there are any.
+  const pickReviews = new Map((await acclaimedAlbums(db, [...(discovery ? [discovery] : []), ...familyRows].map((p) => p.artistKey))).map((a) => [a.key, a]));
+  const upToDate = <A extends { title: string; scores: IssueAlbum["scores"]; wikiUrl: string | null }>(artist: string, album: A): A => {
+    const now = pickReviews.get(albumKey(artist, album.title));
+    return now ? { ...album, scores: now.scores, wikiUrl: now.wikiUrl } : album;
+  };
   const issue = buildIssue({
     reader,
     readerArtists: ra,
@@ -111,8 +118,8 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     homeGigs: homeGigRows,
     pickArtists: pickArtistRows,
     goingGigs: goingRows,
-    discovery: discovery && { artist: discovery.artist, because: discovery.because, album: discovery.album },
-    familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: f.album })),
+    discovery: discovery && { artist: discovery.artist, because: discovery.because, album: upToDate(discovery.artist, discovery.album) },
+    familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: upToDate(f.artist, f.album) })),
     rules: affiliateRules(),
     now,
   });

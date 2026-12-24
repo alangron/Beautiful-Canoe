@@ -167,8 +167,8 @@ export function parseAlbumPage(title: string, wikitext: string, artist: string):
   };
 }
 
-/** When highlights were first read; acclaimed albums checked before this are looked up again. */
-export const HIGHLIGHTS_FROM = new Date("2026-12-28T00:00:00Z");
+/** When highlights took their current form; acclaimed albums checked before this are looked up again, once. */
+export const HIGHLIGHTS_FROM = new Date("2026-12-24T13:00:00Z");
 
 /** The scores as saved with an album: source, text and link, plus one Wikipedia line when it has highlights. */
 export function savedScores(found: Acclaim | null): { source: string; text: string; url: string | null }[] {

@@ -34,7 +34,7 @@ function link(href: string, text: string, style = "color:#111") {
 function scores(list: ScoreList, wikiUrl: string | null, label = "") {
   const { reviews, wiki } = splitWiki(list, wikiUrl);
   const parts = reviews.map((s) => (s.url ? link(s.url, `${s.source} ${s.text}`) : esc(`${s.source} ${s.text}`)));
-  if (wiki) parts.push(wiki.text ? `${esc(wiki.text)} (${link(wiki.url, "Wikipedia")})` : link(wiki.url, "Reviews on Wikipedia"));
+  if (wiki) parts.push(`${esc(wiki.text)} (${link(wiki.url, "Wikipedia")})`);
   return parts.length ? `<div style="font-family:${SANS};font-size:13px;margin:2px 0">${label ? `<b style="color:#666">${label}</b> ` : ""}${parts.join(" · ")}</div>` : "";
 }
 function deezer(href: string, spotify: string) {

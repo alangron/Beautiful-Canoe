@@ -7,17 +7,21 @@ import { findTemplate, parseScore, plain, templateParams } from "./acclaim";
  */
 export function albumHighlights(wikitext: string): string[] {
   const text = wikitext.replace(/<!--[\s\S]*?-->/g, "");
-  return [prize(text), listPlacing(text), topMarks(text), criticCount(text)].filter((s): s is string => !!s).slice(0, 2);
+  const best = [prize(text), listPlacing(text), topMarks(text, 0.9), criticCount(text)].filter((s): s is string => !!s).slice(0, 2);
+  if (best.length) return best;
+  const good = topMarks(text, 0.8);
+  return good ? [good] : [];
 }
 
 /** How the Wikipedia highlights travel with an album's scores, so they need no column of their own. */
 export const WIKI_SOURCE = "Wikipedia";
 
-/** Splits an album's stored scores into the reviews and its Wikipedia link, with the highlights if there are any. */
+/** Splits an album's stored scores into the reviews and the Wikipedia highlights with their link. Null when the page gave nothing to quote. */
 export function splitWiki<S extends { source: string; text: string; url: string | null }>(scores: S[], wikiUrl: string | null) {
+  const text = scores.find((s) => s.source === WIKI_SOURCE)?.text;
   return {
     reviews: scores.filter((s) => s.source !== WIKI_SOURCE),
-    wiki: wikiUrl ? { url: `${wikiUrl}#Critical_reception`, text: scores.find((s) => s.source === WIKI_SOURCE)?.text ?? null } : null,
+    wiki: wikiUrl && text ? { url: `${wikiUrl}#Critical_reception`, text } : null,
   };
 }
 
@@ -165,8 +169,8 @@ function placing(n: number, outlet: string, list: string): string {
 const ALREADY_LISTED = /^(metacritic|album of the year|aoty|pitchfork|sputnikmusic)/i;
 const and = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 
-/** The highest mark given by other outlets, 4.5 out of 5 or better, naming up to three of them. */
-function topMarks(text: string): string | null {
+/** The highest mark given by other outlets, if it is at least this share of full marks, naming up to three of them. */
+function topMarks(text: string, atLeast: number): string | null {
   const box = findTemplate(text, ["Music ratings", "Album ratings", "Album reviews"]);
   if (!box) return null;
   const p = templateParams(box);
@@ -174,7 +178,7 @@ function topMarks(text: string): string | null {
   for (let i = 1; i <= 30; i++) {
     const name = clean(p[`rev${i}`] ?? "");
     const sc = parseScore(p[`rev${i}score`] ?? "");
-    if (!name || ALREADY_LISTED.test(name) || !sc || !(sc.outOf > 0) || sc.value > sc.outOf || sc.value / sc.outOf < 0.9) continue;
+    if (!name || ALREADY_LISTED.test(name) || !sc || !(sc.outOf > 0) || sc.value > sc.outOf || sc.value / sc.outOf < atLeast) continue;
     const label = `${sc.value}/${sc.outOf}`;
     const cur = marks.get(label) ?? { share: sc.value / sc.outOf, names: [] };
     cur.names.push(name);
