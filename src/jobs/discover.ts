@@ -5,9 +5,10 @@ import { chooseFamily, FAMILY_PER_ISSUE, rankFamily } from "@/lib/family";
 import { isKidsOrXmas } from "@/lib/genre";
 import { coverKey, issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
+import { albumKey } from "@/lib/lastfm";
 import { artistKey } from "@/lib/text";
 import { reviewFamily } from "./family";
-import { type AnyDb, liveSources, type Sources } from "./weekly";
+import { type AnyDb, liveSources, refreshHighlights, type Sources } from "./weekly";
 
 const { readers, readerArtists, readerAlbums, readerDiscoveries, readerFamilyPicks, artistFamilies, artists, covers } = schema;
 const DAY = 86_400_000;
@@ -93,6 +94,10 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
     const [known] = await db.select({ key: covers.key }).from(covers).where(eq(covers.key, key));
     if (!known) await db.insert(covers).values({ key, ...(await src.cover(artist, title)), checkedAt: now }).onConflictDoNothing();
   };
+  // The issue shows a pick's current reviews, so a new pick's highlights are read before the emails go out.
+  const highlight = async (artist: string, title: string) => {
+    report.errors.push(...(await refreshHighlights(db, src, [albumKey(artist, title)], now)).errors);
+  };
   const waiting = await db
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
@@ -141,6 +146,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
         .onConflictDoUpdate({ target: [readerDiscoveries.readerId, readerDiscoveries.week], set: row });
       report.picked++;
       await saveCover(pick.artist, title);
+      await highlight(pick.artist, title);
     } catch (e) {
       report.errors.push(`new to you ${r.id}: ${(e as Error).message}`);
     }
@@ -240,6 +246,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
           .onConflictDoNothing();
         report.family++;
         await saveCover(p.artist, title);
+        await highlight(p.artist, title);
       }
     } catch (e) {
       report.errors.push(`family tree ${r.id}: ${(e as Error).message}`);

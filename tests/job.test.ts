@@ -1,12 +1,14 @@
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { sendWeeklyEmails, setWeeklyEmail } from "@/jobs/email";
 import { runDiscover } from "@/jobs/discover";
-import { type AnyDb, importReaderArtists, runDaily, runExtra, DEFAULT_EXTRA_LIMITS, type Sources } from "@/jobs/weekly";
+import { type AnyDb, importReaderArtists, refreshHighlights, runDaily, runExtra, DEFAULT_EXTRA_LIMITS, DEFAULT_LIMITS, type Sources } from "@/jobs/weekly";
 import type { OutgoingEmail } from "@/lib/email";
+import { shownAlbums } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
 import type { FoundGig } from "@/lib/gigs/types";
 import { matchSkiddle, type SkiddleEvent } from "@/lib/gigs/skiddle";
@@ -333,6 +335,42 @@ describe("daily job and issue", () => {
     const next = await runExtra(db, slow, new Date(NOW.getTime() + 86400000));
     expect(asked).toBeGreaterThan(0);
     expect(next.errors).toEqual([]);
+  });
+
+  it("reads highlights for the albums on readers' pages before never-checked ones, and only once", async () => {
+    await addReader();
+    const asked: string[] = [];
+    const src: Sources = {
+      ...fake,
+      acclaim: async (artist, album) => {
+        asked.push(album);
+        const found = await fake.acclaim(artist, album);
+        return found && { ...found, highlights: found.acclaimed ? ["won the Mercury Prize"] : [] };
+      },
+    };
+    await runDaily(db, src, NOW);
+    const before = shownAlbums((await loadIssue(db, "tok", NOW))!).map((a) => a.title);
+    // As saved before highlights were read, with a never-checked album waiting too.
+    await db.update(schema.albums).set({ scores: [{ source: "Pitchfork", text: "9/10", url: null }] });
+    await db.insert(schema.albums).values({ key: "geese|waiting", artistKey: "geese", title: "Waiting" });
+    asked.length = 0;
+    await runDaily(db, src, new Date(NOW.getTime() + 3600000), { ...DEFAULT_LIMITS, albumChecks: 1 });
+    expect(asked).toHaveLength(1);
+    expect(before).toContain(asked[0]);
+    // Once checked after the cutoff, an album is left alone.
+    const later = new Date("2026-12-25T04:17:00Z");
+    await refreshHighlights(db, src, ["geese|getting killed"], later);
+    asked.length = 0;
+    expect((await refreshHighlights(db, src, ["geese|getting killed"], later)).checked).toBe(0);
+    expect(asked).toEqual([]);
+    const [row] = await db.select().from(schema.albums).where(eq(schema.albums.key, "geese|getting killed"));
+    expect(row.scores.at(-1)).toMatchObject({ source: "Wikipedia", text: "won the Mercury Prize" });
+    // A page that can't be found this time doesn't cost the album its reviews.
+    await db.update(schema.albums).set({ checkedAt: NOW }).where(eq(schema.albums.key, "geese|getting killed"));
+    await refreshHighlights(db, { ...src, acclaim: async () => null }, ["geese|getting killed"], later);
+    const [kept] = await db.select().from(schema.albums).where(eq(schema.albums.key, "geese|getting killed"));
+    expect(kept).toMatchObject({ acclaimed: true, checkedAt: later });
+    expect(kept.scores).toEqual(row.scores);
   });
 
   it("leaves time for reviews and covers when release lookups are slow", async () => {

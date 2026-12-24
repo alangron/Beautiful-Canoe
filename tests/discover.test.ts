@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -167,6 +168,21 @@ describe("discover job", () => {
     expect((await loadIssue(db, "tok", NOW))!.newToYou).toBeNull();
     expect(await runDiscover(db, src, NOW)).toMatchObject({ picked: 1, errors: [] });
     expect((await loadIssue(db, "tok", NOW))!.newToYou?.artist).toBe("Second Pick");
+  });
+
+  it("shows a saved pick with its latest reviews, on the page and in the email", async () => {
+    await runDiscover(db, src, NOW);
+    const wikiUrl = "https://en.wikipedia.org/wiki/Debut";
+    const links = { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u" };
+    await db.update(schema.albums).set({ wikiUrl }).where(eq(schema.albums.key, "first pick|debut"));
+    expect(renderIssueEmail((await loadIssue(db, "tok", NOW))!, links).html).not.toContain(wikiUrl);
+    await db
+      .update(schema.albums)
+      .set({ scores: [{ source: "Pitchfork", text: "8.5/10", url: null }, { source: "Wikipedia", text: "won the Mercury Prize", url: wikiUrl }] })
+      .where(eq(schema.albums.key, "first pick|debut"));
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.newToYou?.album.scores.at(-1)?.text).toBe("won the Mercury Prize");
+    expect(renderIssueEmail(issue, links).html).toContain("won the Mercury Prize (<a");
   });
 
   it("puts the pick in the email", async () => {

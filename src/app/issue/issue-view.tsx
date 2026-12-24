@@ -79,7 +79,7 @@ function AcclaimedBy({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string |
         ))}
         {wiki && (
           <li>
-            <a href={wiki.url}>Wikipedia</a> · {wiki.text ?? "what the critics said"}
+            <a href={wiki.url}>Wikipedia</a> · {wiki.text}
           </li>
         )}
       </ul>
@@ -115,13 +115,7 @@ function ScoreLinks({ scores, wikiUrl }: { scores: ScoreList; wikiUrl: string | 
       {wiki && (
         <>
           {reviews.length > 0 && " · "}
-          {wiki.text ? (
-            <>
-              {wiki.text} (<a href={wiki.url}>Wikipedia</a>)
-            </>
-          ) : (
-            <a href={wiki.url}>Reviews on Wikipedia</a>
-          )}
+          {wiki.text} (<a href={wiki.url}>Wikipedia</a>)
         </>
       )}
     </div>
@@ -141,7 +135,7 @@ function ReleaseItem({ r, reviews }: { r: ReleaseRow; reviews?: boolean }) {
         {r.type === "EP" && <small className="muted"> (EP)</small>}
       </span>
       {reviews &&
-        (r.scores.length || r.wikiUrl ? (
+        (r.scores.length ? (
           <ScoreLinks scores={r.scores} wikiUrl={r.wikiUrl} />
         ) : (
           <div className="scores muted">No review scores found yet.</div>

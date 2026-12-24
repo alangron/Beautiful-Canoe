@@ -445,37 +445,30 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     }
   }
 
+  // Albums readers can see now come first, so a backlog of never-checked ones can't hold up what's on their page.
+  const shown: string[] = [];
+  for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
+    try {
+      const issue = await loadIssue(db, r.token, now);
+      if (issue) shown.push(...shownAlbums(issue).map((a) => albumKey(a.artist, a.title)));
+    } catch (e) {
+      report.errors.push(`shown albums: ${(e as Error).message}`);
+    }
+  }
+  const first = await refreshHighlights(db, src, shown, now, limits.albumChecks);
+  report.albumsChecked += first.checked;
+  report.errors.push(...first.errors);
+
   const unchecked = await db
     .select({ key: albums.key, title: albums.title, artist: artists.name })
     .from(albums)
     .innerJoin(artists, eq(albums.artistKey, artists.key))
-    .where(
-      and(
-        tracked(albums.artistKey),
-        or(
-          isNull(albums.checkedAt),
-          lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)),
-          // Acclaimed albums saved before their page's highlights were read.
-          and(eq(albums.acclaimed, true), isNotNull(albums.wikiUrl), lt(albums.checkedAt, HIGHLIGHTS_FROM)),
-        ),
-      ),
-    )
+    .where(and(tracked(albums.artistKey), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)), beforeHighlights)))
     .orderBy(sql`${albums.checkedAt} asc nulls first`)
-    .limit(limits.albumChecks);
+    .limit(Math.max(0, limits.albumChecks - first.checked - first.errors.length));
   for (const al of unchecked) {
     try {
-      const found = await src.acclaim(al.artist, al.title);
-      await db
-        .update(albums)
-        .set({
-          year: found?.year ?? null,
-          studio: found?.studio ?? null,
-          acclaimed: found?.acclaimed ?? false,
-          scores: savedScores(found),
-          wikiUrl: found?.wikiUrl ?? null,
-          checkedAt: now,
-        })
-        .where(eq(albums.key, al.key));
+      await checkAlbum(db, src, al, now);
       report.albumsChecked++;
     } catch (e) {
       report.errors.push(`acclaim ${al.artist} – ${al.title}: ${(e as Error).message}`);
@@ -485,6 +478,52 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
   // Tidy: old headlines and past gigs are no longer shown.
   await db.delete(articles).where(lt(articles.publishedAt, new Date(now.getTime() - 30 * DAY)));
   await db.delete(gigs).where(lt(gigs.date, new Date(now.getTime() - DAY).toISOString().slice(0, 10)));
+  return report;
+}
+
+/** Acclaimed albums saved before their Wikipedia page's highlights were read. */
+const beforeHighlights = and(eq(albums.acclaimed, true), isNotNull(albums.wikiUrl), lt(albums.checkedAt, HIGHLIGHTS_FROM));
+
+/** Looks an album's reviews up and saves them. With `keep`, reviews already saved stay when its page isn't found this time. */
+async function checkAlbum(db: AnyDb, src: Sources, al: { key: string; title: string; artist: string }, now: Date, keep = false) {
+  const found = await src.acclaim(al.artist, al.title);
+  if (!found && keep) {
+    await db.update(albums).set({ checkedAt: now }).where(eq(albums.key, al.key));
+    return;
+  }
+  await db
+    .update(albums)
+    .set({
+      year: found?.year ?? null,
+      studio: found?.studio ?? null,
+      acclaimed: found?.acclaimed ?? false,
+      scores: savedScores(found),
+      wikiUrl: found?.wikiUrl ?? null,
+      checkedAt: now,
+    })
+    .where(eq(albums.key, al.key));
+}
+
+/** Reads the highlights for those of these albums (by albumKey) saved without them. Each is only looked up once. */
+export async function refreshHighlights(db: AnyDb, src: Sources, keys: string[], now: Date, limit = 50) {
+  const report = { checked: 0, errors: [] as string[] };
+  if (!keys.length) return report;
+  const due = await db
+    .select({ key: albums.key, title: albums.title, artist: artists.name, artistKey: albums.artistKey })
+    .from(albums)
+    .leftJoin(artists, eq(albums.artistKey, artists.key))
+    // Not ones this same run has just looked up.
+    .where(and(inArray(albums.key, [...new Set(keys)]), beforeHighlights, lt(albums.checkedAt, now)))
+    .limit(limit);
+  for (const al of due) {
+    try {
+      // Acts nobody follows have no artist row; their key is their name in plain form, which matches just as well.
+      await checkAlbum(db, src, { ...al, artist: al.artist ?? al.artistKey }, now, true);
+      report.checked++;
+    } catch (e) {
+      report.errors.push(`acclaim ${al.artist ?? al.artistKey} – ${al.title}: ${(e as Error).message}`);
+    }
+  }
   return report;
 }
 
