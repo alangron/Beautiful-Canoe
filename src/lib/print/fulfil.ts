@@ -42,11 +42,11 @@ export async function fulfilCheckout(sessionId: string): Promise<FulfilResult> {
       email: s.customer_details?.email ?? null,
       address: {
         line1: a.line1 ?? "",
-        line2: a.line2 ?? null,
+        line2: a.line2 || null,
         postalOrZipCode: a.postal_code ?? "",
         countryCode: a.country ?? "",
         townOrCity: a.city ?? "",
-        stateOrCounty: a.state ?? null,
+        stateOrCounty: a.state || null,
       },
     },
   });

@@ -48,6 +48,15 @@ describe("fulfilCheckout", () => {
     expect(updatePI).toHaveBeenCalledWith("pi_1", { metadata: { prodigi_order: "ord_1" } });
   });
 
+  it("leaves out an empty county, which Prodigi rejects", async () => {
+    const s = session();
+    s.collected_information.shipping_details.address = { line1: "10 Downing Street", city: "London", postal_code: "SW1A 2AA", country: "GB", state: "" };
+    s.amount_total = 3500 + 500;
+    retrieve.mockResolvedValue(s);
+    await fulfilCheckout("cs_test_1");
+    expect(createPrintOrder.mock.calls[0][0].recipient.address.stateOrCounty).toBeNull();
+  });
+
   it("does nothing more for a duplicate webhook or a reload of the thank-you page", async () => {
     retrieve.mockResolvedValue(session({}, { prodigi_order: "ord_1" }));
     const r = await fulfilCheckout("cs_test_1");
