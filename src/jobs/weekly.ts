@@ -497,6 +497,11 @@ export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers
 export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150 };
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
+/**
+ * How far into the budget each step may run. MusicBrainz is slow and can fill any amount of time, so it stops early
+ * enough for reviews and covers to get a turn every night. Time a step doesn't use passes to the next one.
+ */
+const EXTRA_SHARES = { releases: 0.65, reviews: 0.8, covers: 1 };
 /** When Deezer misses started falling back to the artist's page; older misses are looked up again. */
 // Misses saved by a run that started just before the artist-page fallback went live (22 Dec) are looked up again.
 const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-23T09:00:00Z");
@@ -509,6 +514,8 @@ const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
  *    30 days ago to 10 weeks ahead, once a week per artist.
  * 2. Reception: look up the reviews (Wikipedia ratings box) of releases out in the
  *    past three weeks, every two days, since reviews keep arriving.
+ * 3. Covers and Deezer pages for the albums readers' issues show.
+ * Each step has its own share of the time (EXTRA_SHARES), so a slow one can't shut out the others.
  */
 export async function runExtra(
   db: AnyDb,
@@ -522,11 +529,8 @@ export async function runExtra(
   // Stop starting new lookups before the platform kills the job, so it always finishes and logs its report.
   // Whatever is left over goes first the next night.
   const started = Date.now();
-  let outOfTime = false;
-  const timeUp = (step: string) => {
-    if (outOfTime) return true;
-    if (Date.now() - started < budgetMs) return false;
-    outOfTime = true;
+  const timeUp = (step: keyof typeof EXTRA_SHARES) => {
+    if (Date.now() - started < budgetMs * EXTRA_SHARES[step]) return false;
     report.errors.push(`stopped at ${step}: out of time, the rest carries over to tomorrow`);
     return true;
   };
@@ -650,7 +654,7 @@ export async function runExtra(
   await db.delete(releases).where(lt(releases.date, iso(now.getTime() - 60 * DAY)));
 
   // Covers and real Deezer pages for the albums readers' issues show. Misses are retried after a month.
-  if (src.cover && !timeUp("covers")) {
+  if (src.cover) {
     const wanted = new Map<string, { artist: string; title: string }>();
     for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
       const issue = await loadIssue(db, r.token, now);
