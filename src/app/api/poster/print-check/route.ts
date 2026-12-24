@@ -1,3 +1,4 @@
+import { fulfilCheckout } from "@/lib/print/fulfil";
 import { prodigiBases, prodigiConfigured, prodigiKeyKind, prodigiRaw, quoteBody } from "@/lib/prodigi";
 
 export const maxDuration = 60;
@@ -16,8 +17,20 @@ const DEST = [
  * GET /api/poster/print-check → Prodigi quotes for A4/A3 art prints to each region, in GBP, so prices can be set from real costs.
  * Reports which API host and key type answered. Never returns the key.
  */
-export async function GET() {
+export async function GET(request: Request) {
   if (!prodigiConfigured()) return Response.json({ error: "PRODIGI_API_KEY isn't set" }, { status: 503 });
+  // ?session=cs_… retries the print order for one paid session and reports what happened.
+  // Safe to repeat: fulfilment only acts on paid sessions and never orders twice.
+  const session = new URL(request.url).searchParams.get("session");
+  if (session) {
+    if (!/^cs_[A-Za-z0-9_]+$/.test(session)) return Response.json({ error: "bad session id" }, { status: 400 });
+    try {
+      const r = await fulfilCheckout(session);
+      return Response.json(r.status === "ordered" ? { status: r.status, orderId: r.orderId, already: r.already } : r);
+    } catch (e) {
+      return Response.json({ status: "failed", error: (e as Error).message.slice(0, 600) }, { status: 502 });
+    }
+  }
   const out: Record<string, unknown> = { keyKind: prodigiKeyKind() };
   // Find a host/path that accepts the key with one quote first.
   let base = "",
