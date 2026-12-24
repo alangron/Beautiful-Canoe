@@ -300,6 +300,9 @@ export const covers = pgTable("covers", {
   coverUrl: text("cover_url"),
   deezerUrl: text("deezer_url"),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  /** The album's Spotify page and when it was last looked for, both set by the Spotify job. */
+  spotifyUrl: text("spotify_url"),
+  spotifyCheckedAt: timestamp("spotify_checked_at", { withTimezone: true }),
 });
 
 /** When a weekly city-wide gig source (JamBase) last searched a city, to stay inside its monthly call limit. */

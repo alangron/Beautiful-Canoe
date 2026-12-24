@@ -324,8 +324,8 @@ export function spotifySearch(artist: string, album: string): string {
   return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${album}`.trim())}`;
 }
 
-/** Album cover and real Deezer page found by the nightly job, keyed by coverKey(artist, title). */
-export type Covers = Map<string, { coverUrl: string | null; deezerUrl: string | null }>;
+/** Album cover and real Deezer and Spotify pages found by the nightly jobs, keyed by coverKey(artist, title). */
+export type Covers = Map<string, { coverUrl: string | null; deezerUrl: string | null; spotifyUrl?: string | null }>;
 
 export function coverKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(title.replace(/\s*[([][^)\]]*[)\]]\s*/g, " "))}`;
@@ -347,7 +347,7 @@ export function shownAlbums(issue: Issue): { artist: string; title: string }[] {
   ];
 }
 
-/** Adds covers and real Deezer links found by the nightly job. */
+/** Adds covers and real Deezer and Spotify links found by the nightly jobs. */
 export function attachCovers(issue: Issue, covers: Covers): Issue {
   if (!covers.size) return issue;
   const row = <T extends { artist: string; title: string }>(r: T) => ({ ...r, ...albumLinks(covers, r.artist, r.title) });
@@ -371,10 +371,10 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
   };
 }
 
-/** Listen links and cover for an album: Deezer's real album page when known, else a search. */
+/** Listen links and cover for an album: the real album pages when known, else a search. */
 export function albumLinks(covers: Covers | undefined, artist: string, title: string) {
   const c = covers?.get(coverKey(artist, title));
-  return { deezerUrl: c?.deezerUrl ?? deezerSearch(artist, title), spotifyUrl: spotifySearch(artist, title), cover: c?.coverUrl ?? null };
+  return { deezerUrl: c?.deezerUrl ?? deezerSearch(artist, title), spotifyUrl: c?.spotifyUrl ?? spotifySearch(artist, title), cover: c?.coverUrl ?? null };
 }
 
 /**
