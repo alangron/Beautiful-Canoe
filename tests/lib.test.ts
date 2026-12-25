@@ -32,6 +32,14 @@ describe("mergeTopArtists", () => {
     });
     expect(merged.map((a) => a.name)).toEqual(["Geese", "Big Thief", "Biffy Clyro"]);
   });
+
+  it("keeps artists past the scoring depth as spares, without changing the scores above them", () => {
+    const list = Array.from({ length: 200 }, (_, i) => ({ name: `Act ${i + 1}`, playcount: 200 - i, rank: i + 1 }));
+    const merged = mergeTopArtists({ "12month": list });
+    expect(merged).toHaveLength(200);
+    expect(merged.slice(0, 100)).toEqual(mergeTopArtists({ "12month": list.slice(0, 100) }));
+    expect(merged[100]).toMatchObject({ name: "Act 101", weight: 0 });
+  });
 });
 
 describe("makeMatcher", () => {

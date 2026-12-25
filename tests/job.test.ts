@@ -122,6 +122,27 @@ describe("daily job and issue", () => {
     expect(issue.justAnnounced).toEqual([]); // first lookup: nothing counts as newly announced
   });
 
+  it("takes kids' and Christmas music out before choosing the top 100", async () => {
+    await addReader();
+    // 120 acts; one is hidden by name, two by tags, one of those a replacement from below the first 100.
+    const acts = Array.from({ length: 120 }, (_, i) => ({ key: `act ${i + 1}`, name: `Act ${i + 1}`, weight: 120 - i }));
+    acts[4] = { key: "huntr x", name: "HUNTR/X", weight: 116 };
+    const many: Sources = { ...fake, topArtists: async () => acts, tags: async (n) => (n === "Act 10" ? ["christmas"] : n === "Act 102" ? ["disney"] : ["indie rock"]) };
+    const followed = async () => (await db.select().from(schema.readerArtists)).map((r) => r.artistKey);
+    expect((await runDaily(db, many, NOW)).errors).toEqual([]);
+    const keys = await followed();
+    expect(keys).toHaveLength(100);
+    expect(keys).toEqual(expect.arrayContaining(["act 101", "act 103"]));
+    for (const k of ["huntr x", "act 10", "act 102", "act 104"]) expect(keys).not.toContain(k);
+    const issue = (await loadIssue(db, "tok", NOW))!;
+    expect(issue.covered.length + issue.nothingNew.length).toBe(100);
+
+    // With the filter off, it's simply the top 100.
+    await db.update(schema.readers).set({ hideKids: false, artistsImportedAt: null });
+    await runDaily(db, many, NOW);
+    expect((await followed()).sort()).toEqual(acts.slice(0, 100).map((a) => a.key).sort());
+  });
+
   it("marks gigs found on a later lookup as just announced", async () => {
     await addReader();
     await runDaily(db, fake, NOW);

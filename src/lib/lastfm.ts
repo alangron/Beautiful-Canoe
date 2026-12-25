@@ -71,32 +71,36 @@ export async function artistTags(name: string, f: Fetch = fetch): Promise<string
 /** How much each list counts. The last 12 months matters most, as in the original magazine. */
 const PERIOD_WEIGHTS: Record<Period, number> = { "12month": 1, "3month": 0.7, overall: 0.4 };
 
+/** How far down each list an artist still scores. */
+const PERIOD_DEPTHS: Record<Period, number> = { "12month": 100, "3month": 40, overall: 80 };
+
 /**
- * Merge several top-artist lists into one weighted list. An artist scores
- * more for ranking higher and for appearing in more lists.
+ * Merge several top-artist lists into one weighted list, best first. An artist
+ * scores more for ranking higher and for appearing in more lists. Artists below
+ * PERIOD_DEPTHS score nothing, so they come last, as spares.
  */
-export function mergeTopArtists(lists: Partial<Record<Period, TopArtist[]>>, max = 100): WeightedArtist[] {
+export function mergeTopArtists(lists: Partial<Record<Period, TopArtist[]>>): WeightedArtist[] {
   const scores = new Map<string, WeightedArtist>();
   for (const [period, list] of Object.entries(lists) as [Period, TopArtist[]][]) {
-    const n = list.length;
+    const n = Math.min(list.length, PERIOD_DEPTHS[period]);
     for (const a of list) {
       const key = artistKey(a.name);
       if (!key) continue;
-      const add = PERIOD_WEIGHTS[period] * (1 - (a.rank - 1) / Math.max(n, 1));
+      const add = PERIOD_WEIGHTS[period] * Math.max(0, 1 - (a.rank - 1) / Math.max(n, 1));
       const cur = scores.get(key);
       if (cur) cur.weight += add;
       else scores.set(key, { key, name: a.name, weight: add });
     }
   }
-  return [...scores.values()].sort((a, b) => b.weight - a.weight).slice(0, max);
+  return [...scores.values()].sort((a, b) => b.weight - a.weight);
 }
 
-/** Fetch and merge a reader's top artists. */
+/** Fetch and merge a reader's top artists: more than an issue uses, so hidden kids' and Christmas acts can be replaced. */
 export async function readerTopArtists(user: string, f: Fetch = fetch): Promise<WeightedArtist[]> {
   const [y, q, all] = await Promise.all([
-    topArtists(user, "12month", 100, f),
-    topArtists(user, "3month", 40, f),
-    topArtists(user, "overall", 80, f),
+    topArtists(user, "12month", 2 * PERIOD_DEPTHS["12month"], f),
+    topArtists(user, "3month", PERIOD_DEPTHS["3month"], f),
+    topArtists(user, "overall", PERIOD_DEPTHS.overall, f),
   ]);
   return mergeTopArtists({ "12month": y, "3month": q, overall: all });
 }
