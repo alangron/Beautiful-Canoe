@@ -7,7 +7,7 @@ const NOW = new Date("2026-12-22T12:00:00Z");
 const links = { deezerUrl: "https://dz.test", spotifyUrl: "https://sp.test" };
 const empty: Issue = buildIssue({
   reader: { homeCity: "sheffield", city2: null, city3: null, hideKids: true, createdAt: NOW },
-  readerArtists: [], artists: [], articles: [], gigs: [], rules: [], now: NOW,
+  readerArtists: [], artists: [], articles: [], gigs: [], now: NOW,
 });
 const album = (title: string) => ({ title, year: 2024, scores: [{ source: "Pitchfork", text: "8.5", url: "https://p4k.test" }], wikiUrl: null, ...links });
 const gig = { date: "2027-02-20", venue: "Leadmill", link: "https://tix.test", soldOut: false, gigId: "g1", going: false };

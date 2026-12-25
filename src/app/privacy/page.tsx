@@ -55,8 +55,7 @@ export default function PrivacyPage() {
 
           <h2>Money</h2>
           <p>
-            Some ticket links carry an affiliate tag, so Beautiful Canoe may earn a small commission if you buy. You pay
-            the same price. Donations through Ko-fi help cover running costs.
+            Donations through Ko-fi help cover running costs.
           </p>
 
           <h2>Your choices</h2>

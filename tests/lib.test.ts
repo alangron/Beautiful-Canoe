@@ -7,7 +7,7 @@ import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { mergeTopArtists } from "@/lib/lastfm";
 import { artistReleases, parseReleaseGroups } from "@/lib/musicbrainz";
 import { cleanSummary, makeMatcher } from "@/lib/news";
-import { parseRules, ticketLink } from "@/lib/tickets";
+import { ticketLink } from "@/lib/tickets";
 import { artistKey } from "@/lib/text";
 
 describe("artistKey", () => {
@@ -92,25 +92,13 @@ describe("isKidsOrXmas", () => {
 });
 
 describe("ticketLink", () => {
-  const rules = parseRules(JSON.stringify([{ host: "ticketmaster.co.uk", template: "https://aff.example/c?u={url}" }]));
-  it("wraps matching hosts with the referral template", () => {
-    expect(ticketLink("https://www.ticketmaster.co.uk/event/1", rules)).toBe(
-      "https://aff.example/c?u=https%3A%2F%2Fwww.ticketmaster.co.uk%2Fevent%2F1",
-    );
+  it("links tickets as the seller gave them, with no affiliate tag", () => {
+    expect(ticketLink("https://www.skiddle.com/whats-on/x/")).toBe("https://www.skiddle.com/whats-on/x/");
+    expect(ticketLink("https://www.seetickets.com/x")).toBe("https://www.seetickets.com/x");
   });
-  it("leaves other links alone and drops resale sites", () => {
-    expect(ticketLink("https://www.seetickets.com/x", rules)).toBe("https://www.seetickets.com/x");
-    expect(ticketLink("https://www.viagogo.co.uk/x", rules)).toBeNull();
-    expect(ticketLink("not a url", rules)).toBeNull();
-  });
-  it("can append a tracking parameter to the raw URL", () => {
-    const rules = parseRules('[{"host":"skiddle.com","template":"{raw}?sktag=42"}]');
-    expect(ticketLink("https://www.skiddle.com/whats-on/x/", rules)).toBe("https://www.skiddle.com/whats-on/x/?sktag=42");
-    expect(ticketLink("https://www.skiddle.com/e?id=1", rules)).toBe("https://www.skiddle.com/e?id=1&sktag=42");
-  });
-
-  it("ignores bad config", () => {
-    expect(parseRules("{oops")).toEqual([]);
+  it("drops resale sites and bad links", () => {
+    expect(ticketLink("https://www.viagogo.co.uk/x")).toBeNull();
+    expect(ticketLink("not a url")).toBeNull();
   });
 });
 

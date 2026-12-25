@@ -487,7 +487,7 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
             </p>
           )}
           <p className="muted">
-            Some ticket links may earn a small commission. Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer, YouTube and Wikipedia
+            Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer, YouTube and Wikipedia
             (CC BY-SA).
           </p>
           <p className="muted">
