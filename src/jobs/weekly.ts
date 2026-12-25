@@ -12,6 +12,7 @@ import { deleteUnconfirmed } from "@/lib/confirm";
 import { artistKey } from "@/lib/text";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
+import { isKidsOrXmas } from "@/lib/genre";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
 import { type Acclaim, albumAcclaim, HIGHLIGHTS_FROM, savedScores } from "@/lib/acclaim";
 import {
@@ -43,6 +44,7 @@ export const PICKS_DAYS = 182;
 
 /** Pluggable data sources, so tests can run the job without the network. */
 export type Sources = {
+  /** Best first, with spares beyond READER_ARTISTS. */
   topArtists: (user: string) => Promise<WeightedArtist[]>;
   tags: (name: string) => Promise<string[]>;
   feeds: () => Promise<FeedItem[]>;
@@ -151,9 +153,20 @@ export const liveSources: Sources = {
   },
 };
 
-/** Replace a reader's artist list with their current Last.fm top artists. */
-export async function importReaderArtists(db: AnyDb, src: Sources, readerId: string, lastfmUser: string) {
-  const top = await src.topArtists(lastfmUser);
+/** How many artists each reader's issue follows. */
+export const READER_ARTISTS = 100;
+
+/**
+ * Replace a reader's artist list with their current Last.fm top READER_ARTISTS. Kids' and Christmas acts are
+ * taken out first if the reader hides them. An act without tags yet is judged on its name; see refillHidden.
+ */
+async function saveTopArtists(db: AnyDb, src: Sources, readerId: string, lastfmUser: string) {
+  const ranked = await src.topArtists(lastfmUser);
+  if (!ranked.length) return 0;
+  const [reader] = await db.select({ hideKids: readers.hideKids }).from(readers).where(eq(readers.id, readerId));
+  const known = await db.select({ key: artists.key, tags: artists.tags }).from(artists).where(inArray(artists.key, ranked.map((a) => a.key)));
+  const tags = new Map(known.map((a) => [a.key, a.tags]));
+  const top = ranked.filter((a) => !(reader?.hideKids && isKidsOrXmas(a.name, tags.get(a.key) ?? []))).slice(0, READER_ARTISTS);
   if (!top.length) return 0;
   await db
     .insert(artists)
@@ -161,6 +174,33 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
     .onConflictDoNothing();
   await db.delete(readerArtists).where(eq(readerArtists.readerId, readerId));
   await db.insert(readerArtists).values(top.map((a) => ({ readerId, artistKey: a.key, weight: a.weight })));
+  return top.length;
+}
+
+/** Swaps out followed acts that turned out to be kids' or Christmas music once tagged. Returns how many readers' lists changed. */
+async function refillHidden(db: AnyDb, src: Sources, errors: string[]) {
+  const rows = await db
+    .select({ id: readers.id, user: readers.lastfmUser, name: artists.name, tags: artists.tags })
+    .from(readerArtists)
+    .innerJoin(readers, eq(readers.id, readerArtists.readerId))
+    .innerJoin(artists, eq(artists.key, readerArtists.artistKey))
+    .where(and(eq(readers.hideKids, true), isNotNull(readers.confirmedAt)));
+  const due = new Map(rows.filter((r) => isKidsOrXmas(r.name, r.tags)).map((r) => [r.id, r.user]));
+  let changed = 0;
+  for (const [id, user] of due) {
+    try {
+      if (await saveTopArtists(db, src, id, user)) changed++;
+    } catch (e) {
+      errors.push(`refill ${user}: ${(e as Error).message}`);
+    }
+  }
+  return changed;
+}
+
+/** Import a reader's top artists and album plays from Last.fm. */
+export async function importReaderArtists(db: AnyDb, src: Sources, readerId: string, lastfmUser: string) {
+  const count = await saveTopArtists(db, src, readerId, lastfmUser);
+  if (!count) return 0;
 
   // Album plays, for Gaps. Editions of the same album are summed.
   const plays = new Map<string, { albumKey: string; artistKey: string; artistName: string; title: string; plays: number; recentPlays: number }>();
@@ -181,7 +221,7 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
   for (let i = 0; i < rows.length; i += 500) await db.insert(readerAlbums).values(rows.slice(i, i + 500));
 
   await db.update(readers).set({ artistsImportedAt: new Date() }).where(eq(readers.id, readerId));
-  return top.length;
+  return count;
 }
 
 export type JobLimits = { readers: number; tagArtists: number; gigArtists: number; albumChecks: number };
@@ -191,7 +231,7 @@ export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArt
  * The shared job. Run it daily: each run does a slice of the work, oldest
  * first, so it fits in a serverless time limit however many readers there are.
  * 1. Refresh Last.fm artists for readers not imported in the past week.
- * 2. Fetch tags (for sections and the kids filter) for artists missing them.
+ * 2. Fetch tags (for sections and the kids filter) for artists missing them, and replace any that turn out to be hidden.
  * 3. Read every RSS feed and keep headlines naming any known artist.
  * 4. Look up gigs for the artists checked longest ago.
  * 5. For Gaps: list each artist's main albums and look up their reviews on Wikipedia.
@@ -256,21 +296,25 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .where(and(inArray(gigs.source, ["skiddle", "jambase"]), lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10))));
   const tracked = (col: typeof artists.key | typeof albums.artistKey) => or(inArray(col, followed), inArray(col, pickActs));
 
-  const untagged = await db
-    .select({ key: artists.key, name: artists.name })
-    .from(artists)
-    .where(and(tracked(artists.key), or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
-    .limit(limits.tagArtists);
-  for (const a of untagged) {
-    try {
-      const tags = await src.tags(a.name);
-      await db.update(artists).set({ tags, tagsAt: now }).where(eq(artists.key, a.key));
-      report.tagged++;
-    } catch (e) {
-      report.errors.push(`tags ${a.name}: ${(e as Error).message}`);
-      // Mark it looked up anyway (no tags), so an act Last.fm doesn't know can't hold an issue in "being built"; retried in 60 days.
-      await db.update(artists).set({ tagsAt: now }).where(eq(artists.key, a.key));
+  // A replacement can itself turn out to be hidden once tagged, so this goes round a few times; any left wait for the next run.
+  for (let round = 0; round < 3; round++) {
+    const untagged = await db
+      .select({ key: artists.key, name: artists.name })
+      .from(artists)
+      .where(and(tracked(artists.key), or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
+      .limit(limits.tagArtists - report.tagged);
+    for (const a of untagged) {
+      try {
+        const tags = await src.tags(a.name);
+        await db.update(artists).set({ tags, tagsAt: now }).where(eq(artists.key, a.key));
+        report.tagged++;
+      } catch (e) {
+        report.errors.push(`tags ${a.name}: ${(e as Error).message}`);
+        // Mark it looked up anyway (no tags), so an act Last.fm doesn't know can't hold an issue in "being built"; retried in 60 days.
+        await db.update(artists).set({ tagsAt: now }).where(eq(artists.key, a.key));
+      }
     }
+    if (!(await refillHidden(db, src, report.errors))) break;
   }
 
   const known = await db

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { after } from "next/server";
@@ -134,7 +134,15 @@ export async function saveSettings(form: FormData) {
   const third = other(city3) === second ? null : other(city3);
   const done = await getDb()
     .update(schema.readers)
-    .set({ homeCity, city2: second, city3: third, hideKids: !!hideKids, weeklyEmail: !!weeklyEmail })
+    .set({
+      homeCity,
+      city2: second,
+      city3: third,
+      hideKids: !!hideKids,
+      weeklyEmail: !!weeklyEmail,
+      // The kids filter decides which artists are followed, so changing it re-imports them on the next nightly run.
+      artistsImportedAt: sql`case when ${schema.readers.hideKids} = ${!!hideKids} then ${schema.readers.artistsImportedAt} end`,
+    })
     .where(eq(schema.readers.token, token))
     .returning({ id: schema.readers.id });
   if (!done.length) redirect("/");
