@@ -3,7 +3,7 @@ import type { Relative } from "./family";
 import { WIKI_SOURCE } from "./highlights";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
 import { artistKey } from "./text";
-import { type AffiliateRule, ticketLink } from "./tickets";
+import { ticketLink } from "./tickets";
 import { buildHomework, type Starter, type Homework } from "./homework";
 
 export type IssueReader = {
@@ -455,10 +455,9 @@ export function buildIssue(input: {
   discovery?: IssueDiscovery | null;
   /** This week's saved "Family tree" picks, in order. */
   familyPicks?: IssueFamilyPick[];
-  rules: AffiliateRule[];
   now: Date;
 }): Issue {
-  const { reader, now, rules } = input;
+  const { reader, now } = input;
   const weekOf = issueSaturday(now);
   const number = Math.round((weekOf.getTime() - issueSaturday(reader.createdAt).getTime()) / (7 * DAY)) + 1;
 
@@ -552,7 +551,7 @@ export function buildIssue(input: {
       support: g.lineup,
       venue: g.venue,
       city: city.name,
-      link: ticketLink(g.ticketUrl, rules),
+      link: ticketLink(g.ticketUrl),
       soldOut: g.soldOut,
       id: g.id,
       going: goingIds.has(g.id),
@@ -609,7 +608,7 @@ export function buildIssue(input: {
         artist: a.name,
         date: g.date,
         venue: g.venue,
-        link: ticketLink(g.ticketUrl, rules),
+        link: ticketLink(g.ticketUrl),
         soldOut: g.soldOut,
         album: { title: best.title, year: best.year, scores: best.scores, wikiUrl: best.wikiUrl, ...albumLinks(input.covers, a.name, best.title) },
         albumPlays: albumPlays.get(best.key) ?? 0,
@@ -652,7 +651,7 @@ export function buildIssue(input: {
         because,
         date: g.date,
         venue: g.venue,
-        link: ticketLink(g.ticketUrl, rules),
+        link: ticketLink(g.ticketUrl),
         soldOut: g.soldOut,
         gigId: g.id,
         going: goingIds.has(g.id),
@@ -674,7 +673,7 @@ export function buildIssue(input: {
       support: g.lineup,
       venue: g.venue,
       city: matchCity(g, cities)?.name ?? g.city,
-      link: ticketLink(g.ticketUrl, rules),
+      link: ticketLink(g.ticketUrl),
       soldOut: g.soldOut,
       id: g.id,
       going: true,

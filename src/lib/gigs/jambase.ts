@@ -57,7 +57,7 @@ export async function jambaseCityEvents(
 }
 
 /**
- * Sellers to link to, best first. Skiddle comes first because our own affiliate tag is added to it;
+ * Sellers to link to, best first (primary sellers only);
  * resale sites (viagogo, Vivid Seats, Gametime and so on) are never used.
  */
 const SELLER_ORDER = ["skiddle", "dice", "see-tickets-uk", "ticketmaster-uk", "ticketmaster", "universe", "axs", "ticketweb", "eventbrite"];

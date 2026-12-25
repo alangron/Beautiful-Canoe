@@ -10,7 +10,7 @@ const issueOf = (articles: IssueArticle[]) => buildIssue({
   reader: { homeCity: "sheffield", city2: null, city3: null, hideKids: true, createdAt: NOW },
   readerArtists: [{ artistKey: PB, weight: 9 }, { artistKey: "geese", weight: 5 }, { artistKey: "wednesday", weight: 3 }],
   artists: [[PB, "Phoebe Bridgers"], ["geese", "Geese"], ["wednesday", "Wednesday"]].map(([key, name]) => ({ key, name, tags: ["indie"], gigsFirstAt: null })),
-  articles, gigs: [], rules: [], now: NOW,
+  articles, gigs: [], now: NOW,
 });
 const titles = (i: ReturnType<typeof issueOf>) => [i.lead!, ...i.sections.flatMap((s) => s.items)].map((h) => h.title);
 
