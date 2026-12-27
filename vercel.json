@@ -15,6 +15,7 @@
     { "path": "/api/cron?part=extra&run=3", "schedule": "37 5 * * *" },
     { "path": "/api/cron?part=discover&run=2", "schedule": "17 6 * * *" },
     { "path": "/api/cron?part=spotify&run=2", "schedule": "37 6 * * *" },
+    { "path": "/api/cron?part=check", "schedule": "57 6 * * *" },
     { "path": "/api/weekly-email", "schedule": "7 7 * * *" },
     { "path": "/api/weekly-email?run=2", "schedule": "7 10 * * *" }
   ]
