@@ -209,7 +209,7 @@ ${body.join("\n")}
 <div style="margin-top:28px;border-top:4px solid #111;padding-top:12px;font-family:${SANS};font-size:12px;color:#666;line-height:1.6">
 <p style="margin:0 0 6px">${link(links.issueUrl, "Read the full issue on the web", "color:#111;font-weight:bold")}</p>
 ${links.kofiUrl ? `<p style="margin:0 0 6px">Beautiful Canoe is free and ad-free. ${link(links.kofiUrl, "Buy me a beer")} to help keep it afloat.</p>` : ""}
-<p style="margin:0 0 6px">Some ticket links earn a small commission. Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer and Wikipedia (CC BY-SA). Pictures belong to their publishers.</p>
+<p style="margin:0 0 6px">Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer and Wikipedia (CC BY-SA). Pictures belong to their publishers.</p>
 <p style="margin:0">You get this because you signed up at Beautiful Canoe. ${links.settingsUrl ? `${link(links.settingsUrl, "Settings", "color:#666")} · ` : ""}${link(links.unsubscribeUrl, "Unsubscribe", "color:#666")}</p>
 </div></div></body></html>`;
   return { subject, html, text: text.join("\n") };
