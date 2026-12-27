@@ -7,7 +7,7 @@ import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
+import { DEFAULT_LIMITS, importReaderArtists, liveSources, runDaily } from "@/jobs/weekly";
 import { addBookmark, NAME_MAX, readerByToken, removeBookmark, shareIdFrom, startSharing, stopSharing } from "@/lib/bookmarks";
 import { cityByKey } from "@/lib/cities";
 import { confirmReader, rejectSignUp, saveSignUp, sendConfirmation } from "@/lib/confirm";
@@ -47,7 +47,8 @@ export async function signUp(form: FormData) {
     city3: extra[1] ?? null,
     hideKids: d.hideKids === "on",
   });
-  if (!saved) fail("exists");
+  if (saved === "full") redirect("/");
+  if (saved === "exists") fail("exists");
 
   // With no email set up (local development) there is nothing to confirm with, so let them straight in.
   if (!emailConfigured()) {
@@ -59,17 +60,19 @@ export async function signUp(form: FormData) {
   redirect("/check-email");
 }
 
-/** Confirms a reader, imports their artists and starts gathering their first issue. */
-async function startReader(token: string) {
+/** Confirms a reader, imports their artists and starts gathering their first issue. False if there's no place left for them. */
+async function startReader(token: string): Promise<boolean> {
   const db = getDb();
   const reader = await confirmReader(db, token);
-  if (!reader) return;
+  if (reader === "full") return false;
+  if (!reader) return true;
   // If Last.fm is down now, the nightly job imports them instead.
   await importReaderArtists(db, liveSources, reader.id, reader.lastfmUser).catch((e) => console.error("first import failed", e));
   after(async () => {
     // Fill in tags, headlines and gigs for the new artists after the response is sent.
-    await runDaily(db).catch((e) => console.error("signup job failed", e));
+    await runDaily(db, liveSources, new Date(), DEFAULT_LIMITS, { readerId: reader.id }).catch((e) => console.error("signup job failed", e));
   });
+  return true;
 }
 
 /** The button on the page the confirmation email links to. A button, because mail scanners open links by themselves. */
@@ -77,8 +80,8 @@ export async function confirmSignUp(form: FormData) {
   const token = String(form.get("token") ?? "");
   const [reader] = await getDb().select({ id: schema.readers.id }).from(schema.readers).where(eq(schema.readers.token, token));
   if (!reader) redirect(`/confirm/${encodeURIComponent(token || "expired")}`);
-  await startReader(token);
-  redirect("/welcome");
+  // With no place left, the confirmation page says so.
+  redirect((await startReader(token)) ? "/welcome" : `/confirm/${token}`);
 }
 
 /** "This wasn't me" on the confirmation page. */

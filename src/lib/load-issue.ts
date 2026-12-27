@@ -1,6 +1,7 @@
 import { acclaimFromReviews, acclaimFromSeed, mergeAlbums } from "./reviews";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { cityByKey } from "./cities";
+import { nearCity } from "./near-city";
 import * as schema from "@/db/schema";
 import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
@@ -47,7 +48,9 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], now });
   }
   const home = cityByKey(reader.homeCity);
-  const [artistRows, articleRows, gigRows, readerAlbumRows, releaseRows, homeGigRows] = await inOrder([
+  // Gigs by anyone near the home city soon, for hometown picks (buildIssue applies the exact distance).
+  const soonNearHome = home && and(nearCity(home), sql`${gigs.date} between ${isoDay(now.getTime())} and ${isoDay(now.getTime() + PICKS_DAYS * DAY)}`);
+  const [artistRows, articleRows, gigRows, readerAlbumRows, releaseRows, homeActs] = await inOrder([
     db.select().from(artists).where(inArray(artists.key, keys)),
     db
       .select()
@@ -65,19 +68,7 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
           sql`${releases.date} between ${isoDay(now.getTime() - OUT_NOW_DAYS * DAY)} and ${isoDay(now.getTime() + RADAR_DAYS * DAY)}`,
         ),
       ),
-    // Gigs by anyone near the home city soon, for hometown picks (buildIssue applies the exact distance).
-    home
-      ? db
-          .select()
-          .from(gigs)
-          .where(
-            and(
-              sql`${gigs.lat} between ${home.lat - 0.4} and ${home.lat + 0.4}`,
-              sql`${gigs.lon} between ${home.lon - 0.7} and ${home.lon + 0.7}`,
-              sql`${gigs.date} between ${isoDay(now.getTime())} and ${isoDay(now.getTime() + PICKS_DAYS * DAY)}`,
-            ),
-          )
-      : Promise.resolve([]),
+    soonNearHome ? db.selectDistinct({ key: gigs.artistKey }).from(gigs).where(soonNearHome) : Promise.resolve([]),
   ]);
   // Gigs the reader marked "I'm going", whoever is playing.
   const goingRows = (
@@ -85,10 +76,15 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
   ).map((r) => ({ ...r.gig, markedAt: r.markedAt }));
   // Everyone else on those bills, for "Do your homework".
   const billKeys = goingRows.flatMap((g) => g.lineup.map(artistKey));
-  const pickKeys = [...new Set([...[...homeGigRows, ...goingRows].map((g) => g.artistKey), ...billKeys])].filter((k) => k && !keys.includes(k));
-  const allKeys = [...keys, ...pickKeys];
+  const billed = [...goingRows.map((g) => g.artistKey), ...billKeys];
+  const albumRows = await acclaimedAlbums(db, [...new Set([...keys, ...billed, ...homeActs.map((a) => a.key)])].filter(Boolean));
+  // A big city has thousands of gigs, so only those that could be picked are loaded: acts with an acclaimed album, or
+  // similar to one the reader plays.
+  const pickable = new Set([...keys, ...albumRows.map((a) => a.artistKey), ...artistRows.flatMap((a) => a.similar.map((s) => s.key))]);
+  const pickableActs = homeActs.map((a) => a.key).filter((k) => pickable.has(k));
+  const homeGigRows = pickableActs.length ? await db.select().from(gigs).where(and(soonNearHome, inArray(gigs.artistKey, pickableActs))) : [];
+  const pickKeys = [...new Set([...pickableActs, ...billed])].filter((k) => k && !keys.includes(k));
   const pickArtistRows = pickKeys.length ? await db.select().from(artists).where(inArray(artists.key, pickKeys)) : [];
-  const albumRows = await acclaimedAlbums(db, allKeys);
   // This week's "New to you" artist, chosen by the discover job.
   const [discovery] = await db
     .select()

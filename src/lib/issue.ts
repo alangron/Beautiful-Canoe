@@ -6,6 +6,9 @@ import { artistKey } from "./text";
 import { ticketLink } from "./tickets";
 import { buildHomework, type Starter, type Homework } from "./homework";
 
+/** A new reader's first issue is ready once this share of their artists has been looked up. */
+const READY_SHARE = 0.9;
+
 export type IssueReader = {
   homeCity: string;
   city2: string | null;
@@ -719,7 +722,8 @@ export function buildIssue(input: {
       }).length;
       const total = input.readerArtists.length;
       // Once a reader has had an issue, newly added artists fill in quietly: no "being built" banner, emails carry on.
-      return { checked, total, building: checked < total && !reader.lastEmailedAt };
+      // A few that keep failing don't hold up the first issue.
+      return { checked, total, building: checked < total * READY_SHARE && !reader.lastEmailedAt };
     })(),
     gaps: findGaps({
       covers: input.covers,

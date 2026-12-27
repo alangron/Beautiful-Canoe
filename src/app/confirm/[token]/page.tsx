@@ -5,6 +5,10 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { confirmSignUp, rejectConfirmation } from "@/app/actions";
 import { getDb, schema } from "@/db";
+import { HOLD_HOURS, holding, isFull, UNCONFIRMED_DAYS } from "@/lib/confirm";
+
+/** Confirming also gathers the reader's first issue (see startReader), which takes a few minutes. */
+export const maxDuration = 300;
 
 export const metadata: Metadata = { title: "Confirm your email · Beautiful Canoe", robots: { index: false } };
 
@@ -12,7 +16,7 @@ async function Content({ params }: PageProps<"/confirm/[token]">) {
   await connection();
   const { token } = await params;
   const [reader] = await getDb()
-    .select({ email: schema.readers.email, lastfmUser: schema.readers.lastfmUser, confirmedAt: schema.readers.confirmedAt })
+    .select({ email: schema.readers.email, lastfmUser: schema.readers.lastfmUser, confirmedAt: schema.readers.confirmedAt, createdAt: schema.readers.createdAt })
     .from(schema.readers)
     .where(eq(schema.readers.token, token))
     .limit(1);
@@ -32,6 +36,18 @@ async function Content({ params }: PageProps<"/confirm/[token]">) {
         <h1 className="pitch">Your email is confirmed.</h1>
         <p className="src">
           <a href={`/issue/${token}`}>Go to your issue</a>
+        </p>
+      </div>
+    );
+  }
+  if (!holding(reader.createdAt) && (await isFull(getDb(), new Date(), token))) {
+    return (
+      <div className="wrap narrow">
+        <h1 className="pitch">Every place is taken for now.</h1>
+        <p className="src">
+          We held yours for {HOLD_HOURS} hours, and the last one has since gone. If one comes up within {UNCONFIRMED_DAYS} days of
+          you signing up, the confirm button will be back on this page. After that, <Link href="/">check the home page</Link>:
+          more places will be available soon.
         </p>
       </div>
     );

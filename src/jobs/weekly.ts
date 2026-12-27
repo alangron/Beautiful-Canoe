@@ -1,9 +1,9 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
-import { jambaseCityEvents, matchJamBase } from "@/lib/gigs/jambase";
+import { JAMBASE_MAX_PAGES, jambaseAllowance, jambaseCityEvents, jambaseQuota, matchJamBase } from "@/lib/gigs/jambase";
 import { type DeezerAlbum, deezerAlbum, type DeezerStarter, deezerStarters } from "@/lib/deezer";
 import { releaseCover } from "@/lib/cover-art";
 import { coverKey, shownAlbums } from "@/lib/issue";
@@ -12,6 +12,8 @@ import { deleteUnconfirmed } from "@/lib/confirm";
 import { artistKey } from "@/lib/text";
 import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
+import { nearCity } from "@/lib/near-city";
+import { inParallel } from "@/lib/pace";
 import { isKidsOrXmas } from "@/lib/genre";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
 import { type Acclaim, albumAcclaim, HIGHLIGHTS_FROM, savedScores } from "@/lib/acclaim";
@@ -58,8 +60,10 @@ export type Sources = {
     allActsUntil?: string,
     stats?: Record<string, number>,
   ) => Promise<FoundGig[]>;
-  /** A slower city-wide source with a monthly call limit (JamBase), searched once a week per city. Optional. */
-  weeklyCityGigs?: Sources["cityGigs"];
+  /** A slower city-wide source with a monthly call limit (JamBase), searched about once a week per city. Optional. */
+  weeklyCityGigs?: (...args: [...Parameters<NonNullable<Sources["cityGigs"]>>, maxCalls?: number]) => Promise<FoundGig[]>;
+  /** How many calls that source may be sent for one city now, by whether it's the city's first search. Without it, any number. */
+  weeklyAllowance?: (first: boolean, now: Date) => Promise<number>;
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
   /** Album plays in the last 12 months, for "Loved, lately untouched". Optional so old tests keep working. */
   topAlbumsYear?: (user: string) => Promise<AlbumPlays[]>;
@@ -111,8 +115,9 @@ export const liveSources: Sources = {
     }
     return matchSkiddle(events, followed, allActsUntil);
   },
-  weeklyCityGigs: async (city, from, to, followed, allActsUntil, stats) => {
-    const events = await jambaseCityEvents(city, from, to);
+  weeklyAllowance: async (first, now) => (process.env.JAMBASE_API_KEY ? jambaseAllowance(await jambaseQuota(), first, now) : JAMBASE_MAX_PAGES),
+  weeklyCityGigs: async (city, from, to, followed, allActsUntil, stats, maxCalls) => {
+    const events = await jambaseCityEvents(city, from, to, fetch, maxCalls);
     if (stats) stats.jambaseEvents = events.length;
     return matchJamBase(events, followed, allActsUntil);
   },
@@ -139,7 +144,7 @@ export const liveSources: Sources = {
   acclaim: (artist, album) => albumAcclaim(artist, album),
   // MusicBrainz asks for no more than one request a second.
   releases: async (name, from, to) => {
-    await sleep(1500);
+    await sleep(1100);
     return artistReleases(name, from, to);
   },
   family: (name, albums, until) => artistFamily(name, albums, fetch, undefined, until),
@@ -178,13 +183,13 @@ async function saveTopArtists(db: AnyDb, src: Sources, readerId: string, lastfmU
 }
 
 /** Swaps out followed acts that turned out to be kids' or Christmas music once tagged. Returns how many readers' lists changed. */
-async function refillHidden(db: AnyDb, src: Sources, errors: string[]) {
+async function refillHidden(db: AnyDb, src: Sources, errors: string[], readerId?: string) {
   const rows = await db
     .select({ id: readers.id, user: readers.lastfmUser, name: artists.name, tags: artists.tags })
     .from(readerArtists)
     .innerJoin(readers, eq(readers.id, readerArtists.readerId))
     .innerJoin(artists, eq(artists.key, readerArtists.artistKey))
-    .where(and(eq(readers.hideKids, true), isNotNull(readers.confirmedAt)));
+    .where(and(eq(readers.hideKids, true), isNotNull(readers.confirmedAt), readerId ? eq(readers.id, readerId) : undefined));
   const due = new Map(rows.filter((r) => isKidsOrXmas(r.name, r.tags)).map((r) => [r.id, r.user]));
   let changed = 0;
   for (const [id, user] of due) {
@@ -225,18 +230,35 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
 }
 
 export type JobLimits = { readers: number; tagArtists: number; gigArtists: number; albumChecks: number };
-export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 150, gigArtists: 150, albumChecks: 150 };
+export const DEFAULT_LIMITS: JobLimits = { readers: 100, tagArtists: 1000, gigArtists: 600, albumChecks: 1000 };
+/** Jobs may run for 300 s (route maxDuration); leave room to log their report. */
+export const DAILY_BUDGET_MS = 240_000;
+/** How far into the budget each step of the daily job may run. Time a step doesn't use passes to the next one. */
+const DAILY_SHARES = { "artist tags": 0.35, "artist gigs": 0.45, "city gigs": 0.75 };
+/** Lookups in flight at once. Each service's own pace (see pace.ts) still applies. */
+const LOOKUPS = 3;
+/** A city being searched by one run is left alone by others for this long, by which time that run must have ended. */
+const CITY_CLAIM_MS = 6 * 60_000;
 
 /**
- * The shared job. Run it daily: each run does a slice of the work, oldest
+ * The shared job. Run it daily: each run does a slice of the work, most needed
  * first, so it fits in a serverless time limit however many readers there are.
  * 1. Refresh Last.fm artists for readers not imported in the past week.
  * 2. Fetch tags (for sections and the kids filter) for artists missing them, and replace any that turn out to be hidden.
  * 3. Read every RSS feed and keep headlines naming any known artist.
- * 4. Look up gigs for the artists checked longest ago.
- * 5. For Gaps: list each artist's main albums and look up their reviews on Wikipedia.
+ * 4. Look up gigs for the artists checked longest ago, and in every reader's cities.
+ * 5. For Gaps: albums and their reviews (runAlbums), with the time left.
+ *
+ * With `readerId`, only that reader's artists and cities are looked up: run when they confirm, so that sign-ups
+ * arriving together each get their own share of the work instead of queueing for the nightly run.
  */
-export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new Date(), limits = DEFAULT_LIMITS) {
+export async function runDaily(
+  db: AnyDb,
+  src: Sources = liveSources,
+  now = new Date(),
+  limits = DEFAULT_LIMITS,
+  { readerId, budgetMs = DAILY_BUDGET_MS }: { readerId?: string; budgetMs?: number } = {},
+) {
   const report = {
     readers: 0,
     tagged: 0,
@@ -252,32 +274,24 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     cityStats: {} as Record<string, Record<string, number>>,
     errors: [] as string[],
   };
+  const started = Date.now();
+  const timeUp = (step: keyof typeof DAILY_SHARES) => Date.now() - started >= budgetMs * DAILY_SHARES[step];
+  const ranOut = (step: string) => report.errors.push(`stopped at ${step}: out of time, the rest carries over to the next run`);
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const saveGig = ({ artistName: _name, ...g }: FoundGig, seenAt: Date, firstSeenAt: Date = seenAt) =>
-    db
-      .insert(gigs)
-      .values({ ...g, id: gigId(g), firstSeenAt, seenAt })
-      .onConflictDoUpdate({
-        target: gigs.id,
-        set: {
-          venue: g.venue,
-          // Sources differ in how much of the bill they list, so the fuller one wins.
-          lineup: sql`case when jsonb_array_length(excluded.lineup) >= jsonb_array_length(${gigs.lineup}) then excluded.lineup else ${gigs.lineup} end`,
-          eventName: sql`coalesce(excluded.event_name, ${gigs.eventName})`,
-          ticketUrl: sql`coalesce(${gigs.ticketUrl}, excluded.ticket_url)`,
-          soldOut: g.soldOut,
-          seenAt,
-          checks: sql`${gigs.checks} + 1`,
-        },
-      });
 
-  await deleteUnconfirmed(db, now);
+  if (!readerId) await deleteUnconfirmed(db, now);
 
   const stale = await db
     .select({ id: readers.id, user: readers.lastfmUser })
     .from(readers)
-    .where(and(isNotNull(readers.confirmedAt), or(isNull(readers.artistsImportedAt), lt(readers.artistsImportedAt, weekAgo))))
-    .orderBy(asc(readers.artistsImportedAt))
+    .where(
+      and(
+        isNotNull(readers.confirmedAt),
+        readerId ? eq(readers.id, readerId) : undefined,
+        or(isNull(readers.artistsImportedAt), lt(readers.artistsImportedAt, weekAgo)),
+      ),
+    )
+    .orderBy(sql`${readers.artistsImportedAt} asc nulls first`)
     .limit(limits.readers);
   for (const r of stale) {
     try {
@@ -288,39 +302,52 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     }
   }
 
-  // Only artists someone still follows are worth work, plus acts playing a reader's home city soon (hometown picks).
-  const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
-  const pickActs = db
-    .selectDistinct({ key: gigs.artistKey })
-    .from(gigs)
-    .where(and(inArray(gigs.source, ["skiddle", "jambase"]), lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10))));
-  const tracked = (col: typeof artists.key | typeof albums.artistKey) => or(inArray(col, followed), inArray(col, pickActs));
+  const cityRows = await db
+    .select({ a: readers.homeCity, b: readers.city2, c: readers.city3 })
+    .from(readers)
+    .where(and(isNotNull(readers.confirmedAt), readerId ? eq(readers.id, readerId) : undefined));
+  const homeCities = new Set(cityRows.map((r) => r.a));
 
+  // Only artists someone still follows are worth work, plus acts playing a reader's home city soon (hometown picks).
+  const everyFollowed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
+  const followed = readerId
+    ? db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists).where(eq(readerArtists.readerId, readerId))
+    : everyFollowed;
+  const tracked = readerId ? inArray(artists.key, followed) : await trackedArtists(db, artists.key, now);
+
+  const top = mostPlayed(db);
   // A replacement can itself turn out to be hidden once tagged, so this goes round a few times; any left wait for the next run.
   for (let round = 0; round < 3; round++) {
     const untagged = await db
       .select({ key: artists.key, name: artists.name })
       .from(artists)
-      .where(and(tracked(artists.key), or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
-      .limit(limits.tagArtists - report.tagged);
-    for (const a of untagged) {
+      .leftJoin(top, eq(top.key, artists.key))
+      .where(and(tracked, or(isNull(artists.tagsAt), lt(artists.tagsAt, new Date(now.getTime() - 60 * DAY)))))
+      .orderBy(byPlays, sql`${artists.tagsAt} asc nulls first`)
+      .limit(Math.max(0, limits.tagArtists - report.tagged));
+    const done = await inParallel(untagged, LOOKUPS, () => timeUp("artist tags"), async (a) => {
       try {
         const tags = await src.tags(a.name);
         await db.update(artists).set({ tags, tagsAt: now }).where(eq(artists.key, a.key));
         report.tagged++;
       } catch (e) {
         report.errors.push(`tags ${a.name}: ${(e as Error).message}`);
-        // Mark it looked up anyway (no tags), so an act Last.fm doesn't know can't hold an issue in "being built"; retried in 60 days.
-        await db.update(artists).set({ tagsAt: now }).where(eq(artists.key, a.key));
+        // An act Last.fm doesn't know is marked as looked up anyway (no tags) and retried in 60 days. Any other
+        // failure is Last.fm having a bad moment, so the act stays due.
+        if (e instanceof LastfmError && e.code === 6) await db.update(artists).set({ tagsAt: now }).where(eq(artists.key, a.key));
       }
+    });
+    if (done < untagged.length) {
+      ranOut("artist tags");
+      break;
     }
-    if (!(await refillHidden(db, src, report.errors))) break;
+    if (!(await refillHidden(db, src, report.errors, readerId))) break;
   }
 
   const known = await db
     .select({ key: artists.key, name: artists.name })
     .from(artists)
-    .where(inArray(artists.key, followed));
+    .where(inArray(artists.key, everyFollowed));
   const match = makeMatcher(known);
   const items = await src.feeds();
 
@@ -329,9 +356,9 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
   // names a tracked artist and one of that artist's known albums.
   const reviewItems = items.filter((i) => REVIEW_URL.test(i.url) && i.publishedAt.getTime() >= now.getTime() - 14 * DAY);
   if (reviewItems.length) {
-    const trackedArtists = await db.select({ key: artists.key, name: artists.name }).from(artists).where(tracked(artists.key));
-    const reviewMatch = makeMatcher(trackedArtists);
-    const nameByKey = new Map(trackedArtists.map((a) => [a.key, a.name]));
+    const reviewable = await db.select({ key: artists.key, name: artists.name }).from(artists).where(tracked);
+    const reviewMatch = makeMatcher(reviewable);
+    const nameByKey = new Map(reviewable.map((a) => [a.key, a.name]));
     for (const item of reviewItems) {
       const keys = reviewMatch(item.title);
       if (!keys.length) continue;
@@ -374,13 +401,11 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .where(and(inArray(artists.key, followed), or(isNull(artists.gigsAt), lt(artists.gigsAt, new Date(now.getTime() - 3 * DAY)))))
     .orderBy(sql`${artists.gigsAt} asc nulls first`)
     .limit(limits.gigArtists);
-  for (const a of due) {
+  const gigsDone = await inParallel(due, LOOKUPS, () => timeUp("artist gigs"), async (a) => {
     try {
       const found = dedupe(await src.gigs(a.name));
-      for (const g of found) {
-        await saveGig(g, now);
-        report.gigs++;
-      }
+      await saveGigs(db, found.map((g) => ({ ...g, firstSeenAt: now })), now);
+      report.gigs += found.length;
       await db
         .update(artists)
         .set({ gigsAt: now, gigsFirstAt: a.gigsFirstAt ?? now })
@@ -389,93 +414,225 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     } catch (e) {
       report.errors.push(`gigs ${a.name}: ${(e as Error).message}`);
     }
-  }
+  });
+  if (gigsDone < due.length) ranOut("artist gigs");
 
-  // City-wide sources (Skiddle): one search per reader city, matched to every followed artist.
+  // City-wide sources (Skiddle, JamBase): one search per reader city, matched to every followed artist.
   if (src.cityGigs) {
-    const cityRows = await db.select({ a: readers.homeCity, b: readers.city2, c: readers.city3 }).from(readers).where(isNotNull(readers.confirmedAt));
-    const cityKeys = [...new Set(cityRows.flatMap((r) => [r.a, r.b, r.c]).filter((k): k is string => !!k))];
-    const homeCities = new Set(cityRows.map((r) => r.a));
-    const picksUntil = new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10);
-    const names = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, followed));
+    const names = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, everyFollowed));
     const byKey = new Map(names.map((a) => [a.key, a.name]));
-    const from = now.toISOString().slice(0, 10);
-    const to = new Date(now.getTime() + 365 * DAY).toISOString().slice(0, 10);
-    const weekAgoSearch = new Date(now.getTime() - 7 * DAY);
-    // JamBase's free tier returns six months of dates; anything in its last fortnight has only just rolled into range.
-    const jambaseHorizon = new Date(now.getTime() + 168 * DAY).toISOString().slice(0, 10);
-    const jambaseTo = new Date(now.getTime() + 182 * DAY).toISOString().slice(0, 10);
-    const lastSearched = src.weeklyCityGigs
-      ? new Map(
-          (await db.select().from(citySearches).where(eq(citySearches.source, "jambase"))).map((r) => [r.cityKey, r.searchedAt]),
-        )
-      : new Map<string, Date>();
+    const searches = await db.select().from(citySearches);
+    const lastRun = (source: string, key: string) => searches.find((r) => r.source === source && r.cityKey === key)?.searchedAt.getTime() ?? 0;
+    // Longest ago first, so if time or JamBase calls run out it isn't always the same cities that miss out.
+    const cityKeys = [...new Set(cityRows.flatMap((r) => [r.a, r.b, r.c]).filter((k): k is string => !!cityByKey(k)))].sort(
+      (x, y) => lastRun("city", x) - lastRun("city", y) || lastRun("jambase", x) - lastRun("jambase", y),
+    );
     for (const key of cityKeys) {
-      const city = cityByKey(key);
-      if (!city) continue;
+      if (timeUp("city gigs")) {
+        ranOut("city gigs");
+        break;
+      }
+      // Sign-ups from the same city can arrive together. One search is enough, and JamBase's are rationed.
+      if (!(await claimCity(db, key))) continue;
       try {
-        const stats: Record<string, number> = {};
-        const until = homeCities.has(key) ? picksUntil : undefined;
-        let found = await src.cityGigs(city, from, to, byKey, until, stats);
-        const last = lastSearched.get(key);
-        if (src.weeklyCityGigs && (!last || last < weekAgoSearch)) {
-          try {
-            const weekly = await src.weeklyCityGigs(city, from, jambaseTo, byKey, until, stats);
-            found = [...found, ...weekly];
-            await db
-              .insert(citySearches)
-              .values({ source: "jambase", cityKey: key, searchedAt: now })
-              .onConflictDoUpdate({ target: [citySearches.source, citySearches.cityKey], set: { searchedAt: now } });
-          } catch (e) {
-            report.errors.push(`jambase ${key}: ${(e as Error).message}`);
-          }
-        }
-        found = dedupe(found);
-        stats.followedGigs = found.filter((g) => byKey.has(g.artistKey)).length;
-        stats.pickGigs = found.length - stats.followedGigs;
+        const stats = await searchCity(db, src, { city: cityByKey(key)!, home: homeCities.has(key), followed: byKey, now, errors: report.errors });
         report.cityStats[key] = stats;
-        if (!found.length) continue;
-        // Acts new to us (hometown picks) get an artist row, so their albums and reviews are looked up.
-        const newActs = found.filter((g) => !byKey.has(g.artistKey) && g.artistName);
-        if (newActs.length) {
-          await db
-            .insert(artists)
-            .values(newActs.map((g) => ({ key: g.artistKey, name: g.artistName! })))
-            .onConflictDoNothing();
-        }
-        // On a city's first search everything already on sale is old news, not "just announced".
-        const [seen] = await db
-          .select({ n: sql<number>`count(*)::int` })
-          .from(gigs)
-          .where(
-            and(
-              eq(gigs.source, "skiddle"),
-              sql`${gigs.lat} between ${city.lat - 0.4} and ${city.lat + 0.4}`,
-              sql`${gigs.lon} between ${city.lon - 0.7} and ${city.lon + 0.7}`,
-            ),
-          );
-        const firstSeen = seen.n > 0 ? now : new Date(0);
-        for (const g of found) {
-          // JamBase's first search of a city is old news too, even where Skiddle has already been searched.
-          // JamBase only looks six months ahead, so a show that has just come into range isn't necessarily new.
-          const rolledIn = g.source === "jambase" && g.date >= jambaseHorizon;
-          const jambaseNew = !!last && !rolledIn;
-          await saveGig(g, now, g.source === "jambase" ? (jambaseNew ? now : new Date(0)) : firstSeen);
-          report.gigs++;
-        }
-        report.cities++;
+        report.gigs += stats.saved;
+        if (stats.saved) report.cities++;
+        await markSearched(db, "city", key, now);
       } catch (e) {
         report.errors.push(`city gigs ${key}: ${(e as Error).message}`);
+      } finally {
+        await db.delete(citySearches).where(and(eq(citySearches.source, "claim"), eq(citySearches.cityKey, key)));
       }
     }
   }
 
+  const reviewed = await runAlbums(db, src, now, limits, { readerId, budgetMs: budgetMs - (Date.now() - started) });
+  report.albumsChecked = reviewed.albumsChecked;
+  report.errors.push(...reviewed.errors);
+
+  // Tidy: old headlines and past gigs are no longer shown.
+  if (!readerId) {
+    await db.delete(articles).where(lt(articles.publishedAt, new Date(now.getTime() - 30 * DAY)));
+    await db.delete(gigs).where(lt(gigs.date, new Date(now.getTime() - DAY).toISOString().slice(0, 10)));
+  }
+  return report;
+}
+
+/** How much each followed artist matters to whoever plays them most. Join it to do the most-played first (see byPlays). */
+const mostPlayed = (db: AnyDb) =>
+  db
+    .select({ key: readerArtists.artistKey, weight: sql<number>`max(${readerArtists.weight})`.as("top_weight") })
+    .from(readerArtists)
+    .groupBy(readerArtists.artistKey)
+    .as("most_played");
+/** Acts nobody follows come last. */
+const byPlays = sql`top_weight desc nulls last`;
+
+/** Artists worth looking up: ones someone follows, plus acts playing a reader's home city soon. */
+async function trackedArtists(db: AnyDb, col: typeof artists.key | typeof albums.artistKey, now: Date) {
+  const followed = db.selectDistinct({ key: readerArtists.artistKey }).from(readerArtists);
+  const homes = (await db.selectDistinct({ key: readers.homeCity }).from(readers).where(isNotNull(readers.confirmedAt)))
+    .map((r) => cityByKey(r.key))
+    .filter((c): c is City => !!c);
+  if (!homes.length) return inArray(col, followed);
+  const pickActs = db
+    .selectDistinct({ key: gigs.artistKey })
+    .from(gigs)
+    .where(
+      and(
+        inArray(gigs.source, ["skiddle", "jambase"]),
+        lt(gigs.date, new Date(now.getTime() + PICKS_DAYS * DAY).toISOString().slice(0, 10)),
+        or(...homes.map((c) => nearCity(c))),
+      ),
+    );
+  return or(inArray(col, followed), inArray(col, pickActs));
+}
+
+/** Saves gigs, merging with what other sources said about the same show. */
+async function saveGigs(db: AnyDb, found: (FoundGig & { firstSeenAt: Date })[], now: Date) {
+  const rows = found.map(({ artistName: _name, ...g }) => ({ ...g, id: gigId(g), seenAt: now }));
+  for (let i = 0; i < rows.length; i += 300) {
+    await db
+      .insert(gigs)
+      .values(rows.slice(i, i + 300))
+      .onConflictDoUpdate({
+        target: gigs.id,
+        set: {
+          venue: sql`excluded.venue`,
+          // Sources differ in how much of the bill they list, so the fuller one wins.
+          lineup: sql`case when jsonb_array_length(excluded.lineup) >= jsonb_array_length(${gigs.lineup}) then excluded.lineup else ${gigs.lineup} end`,
+          eventName: sql`coalesce(excluded.event_name, ${gigs.eventName})`,
+          ticketUrl: sql`coalesce(${gigs.ticketUrl}, excluded.ticket_url)`,
+          soldOut: sql`excluded.sold_out`,
+          seenAt: now,
+          checks: sql`${gigs.checks} + 1`,
+        },
+      });
+  }
+}
+
+const markSearched = (db: AnyDb, source: string, cityKey: string, searchedAt: Date) =>
+  db
+    .insert(citySearches)
+    .values({ source, cityKey, searchedAt })
+    .onConflictDoUpdate({ target: [citySearches.source, citySearches.cityKey], set: { searchedAt } });
+
+/** Takes a city for this run. False if another run is searching it now. */
+async function claimCity(db: AnyDb, cityKey: string): Promise<boolean> {
+  const at = new Date();
+  const got = await db
+    .insert(citySearches)
+    .values({ source: "claim", cityKey, searchedAt: at })
+    .onConflictDoUpdate({
+      target: [citySearches.source, citySearches.cityKey],
+      set: { searchedAt: at },
+      setWhere: lt(citySearches.searchedAt, new Date(at.getTime() - CITY_CLAIM_MS)),
+    })
+    .returning({ key: citySearches.cityKey });
+  return got.length > 0;
+}
+
+/** Searches one city: Skiddle every time, JamBase about once a week as its calls allow. */
+async function searchCity(
+  db: AnyDb,
+  src: Sources,
+  { city, home, followed, now, errors }: { city: City; home: boolean; followed: Map<string, string>; now: Date; errors: string[] },
+): Promise<Record<string, number>> {
+  const iso = (days: number) => new Date(now.getTime() + days * DAY).toISOString().slice(0, 10);
+  const from = iso(0);
+  // JamBase's free tier returns six months of dates; anything in its last fortnight has only just rolled into range.
+  const jambaseHorizon = iso(168);
+  const jambaseTo = iso(182);
+  const stats: Record<string, number> = { saved: 0 };
+  let found = await src.cityGigs!(city, from, iso(365), followed, home ? iso(PICKS_DAYS) : undefined, stats);
+  const [last] = await db
+    .select({ at: citySearches.searchedAt })
+    .from(citySearches)
+    .where(and(eq(citySearches.source, "jambase"), eq(citySearches.cityKey, city.key)));
+  let searched = false;
+  if (src.weeklyCityGigs && (!last || last.at < new Date(now.getTime() - 7 * DAY))) {
+    try {
+      const calls = src.weeklyAllowance ? await src.weeklyAllowance(!last, now) : undefined;
+      if (calls !== 0) {
+        // Every act is kept, not only followed ones: whoever signs up next may follow others, and it is a while until the next search.
+        found = [...found, ...(await src.weeklyCityGigs(city, from, jambaseTo, followed, jambaseTo, stats, calls))];
+        searched = true;
+      }
+    } catch (e) {
+      errors.push(`jambase ${city.key}: ${(e as Error).message}`);
+    }
+  }
+  found = dedupe(found);
+  stats.followedGigs = found.filter((g) => followed.has(g.artistKey)).length;
+  stats.pickGigs = found.length - stats.followedGigs;
+  // Acts new to us (hometown picks) get an artist row, so their albums and reviews are looked up.
+  const newActs = home ? [...new Map(found.filter((g) => !followed.has(g.artistKey) && g.artistName).map((g) => [g.artistKey, g.artistName!]))] : [];
+  for (let i = 0; i < newActs.length; i += 1000) {
+    await db
+      .insert(artists)
+      .values(newActs.slice(i, i + 1000).map(([key, name]) => ({ key, name })))
+      .onConflictDoNothing();
+  }
+  // On a city's first search everything already on sale is old news, not "just announced".
+  const [seen] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(gigs)
+    .where(and(eq(gigs.source, "skiddle"), nearCity(city)));
+  const firstSeen = seen.n > 0 ? now : new Date(0);
+  await saveGigs(
+    db,
+    found.map((g) => {
+      if (g.source !== "jambase") return { ...g, firstSeenAt: firstSeen };
+      // JamBase's first search of a city is old news too, even where Skiddle has already been searched.
+      // JamBase only looks six months ahead, so a show that has just come into range isn't necessarily new.
+      return { ...g, firstSeenAt: last && g.date < jambaseHorizon ? now : new Date(0) };
+    }),
+    now,
+  );
+  stats.saved = found.length;
+  if (searched) await markSearched(db, "jambase", city.key, now);
+  return stats;
+}
+
+/**
+ * How far into its budget the albums job may spend listing artists' albums, before checking their reviews: longer for
+ * artists readers follow, as a big city has thousands of other acts playing.
+ */
+const LISTING_SHARES = { followed: 0.4, others: 0.15 };
+
+/**
+ * The albums job, for Gaps and hometown picks: lists each artist's main albums (Last.fm) and looks up their reviews on
+ * Wikipedia, once per album for every reader. It runs at the end of the daily job and again on its own during the
+ * night, because twenty readers' artists have over 20,000 albums between them. The artists readers play most go first.
+ */
+export async function runAlbums(
+  db: AnyDb,
+  src: Sources = liveSources,
+  now = new Date(),
+  limits = DEFAULT_LIMITS,
+  { readerId, budgetMs = DAILY_BUDGET_MS }: { readerId?: string; budgetMs?: number } = {},
+) {
+  const report = { listed: 0, albumsChecked: 0, errors: [] as string[] };
+  const started = Date.now();
+  const timeUp = (share: number) => Date.now() - started >= budgetMs * share;
+  const mine = db.select({ key: readerArtists.artistKey }).from(readerArtists).where(readerId ? eq(readerArtists.readerId, readerId) : undefined);
+
+  const top = mostPlayed(db);
   const needAlbums = await db
-    .select({ key: artists.key, name: artists.name })
+    .select({ key: artists.key, name: artists.name, weight: top.weight })
     .from(artists)
-    .where(and(tracked(artists.key), or(isNull(artists.albumsAt), lt(artists.albumsAt, new Date(now.getTime() - 90 * DAY)))))
+    .leftJoin(top, eq(top.key, artists.key))
+    .where(
+      and(
+        readerId ? inArray(artists.key, mine) : await trackedArtists(db, artists.key, now),
+        or(isNull(artists.albumsAt), lt(artists.albumsAt, new Date(now.getTime() - 90 * DAY))),
+      ),
+    )
+    .orderBy(byPlays)
     .limit(limits.tagArtists);
-  for (const a of needAlbums) {
+  const list = async (a: { key: string; name: string }) => {
     try {
       const titles = await src.artistAlbums(a.name);
       const seen = new Set<string>();
@@ -484,14 +641,25 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
         .filter((r) => !seen.has(r.key) && seen.add(r.key));
       if (rows.length) await db.insert(albums).values(rows).onConflictDoNothing();
       await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
+      report.listed++;
     } catch (e) {
       report.errors.push(`albums ${a.name}: ${(e as Error).message}`);
+      // An act Last.fm doesn't know has no albums to list, so it isn't asked for again every night.
+      if (e instanceof LastfmError && e.code === 6) await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
     }
-  }
+  };
+  const listed =
+    (await inParallel(needAlbums.filter((a) => a.weight !== null), LOOKUPS, () => timeUp(LISTING_SHARES.followed), list)) +
+    (await inParallel(needAlbums.filter((a) => a.weight === null), LOOKUPS, () => timeUp(LISTING_SHARES.others), list));
+  if (listed < needAlbums.length) report.errors.push("stopped at listing albums: out of time, the rest carries over to the next run");
 
   // Albums readers can see now come first, so a backlog of never-checked ones can't hold up what's on their page.
   const shown: string[] = [];
-  for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
+  const pages = await db
+    .select({ token: readers.token })
+    .from(readers)
+    .where(and(isNotNull(readers.confirmedAt), readerId ? eq(readers.id, readerId) : undefined));
+  for (const r of pages) {
     try {
       const issue = await loadIssue(db, r.token, now);
       if (issue) shown.push(...shownAlbums(issue).map((a) => albumKey(a.artist, a.title)));
@@ -499,7 +667,7 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
       report.errors.push(`shown albums: ${(e as Error).message}`);
     }
   }
-  const first = await refreshHighlights(db, src, shown, now, limits.albumChecks);
+  const first = await refreshHighlights(db, src, shown, now, limits.albumChecks, () => timeUp(1));
   report.albumsChecked += first.checked;
   report.errors.push(...first.errors);
 
@@ -507,23 +675,34 @@ export async function runDaily(db: AnyDb, src: Sources = liveSources, now = new 
     .select({ key: albums.key, title: albums.title, artist: artists.name })
     .from(albums)
     .innerJoin(artists, eq(albums.artistKey, artists.key))
-    .where(and(tracked(albums.artistKey), or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)), beforeHighlights)))
-    .orderBy(sql`${albums.checkedAt} asc nulls first`)
+    .leftJoin(top, eq(top.key, albums.artistKey))
+    .where(
+      and(
+        readerId ? inArray(albums.artistKey, mine) : await trackedArtists(db, albums.artistKey, now),
+        or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)), beforeHighlights),
+      ),
+    )
+    // Never checked first, then the most-played artists.
+    .orderBy(sql`(${albums.checkedAt} is null) desc`, byPlays, sql`${albums.checkedAt} asc`)
     .limit(Math.max(0, limits.albumChecks - first.checked - first.errors.length));
-  for (const al of unchecked) {
+  let streak = 0;
+  const checked = await inParallel(unchecked, LOOKUPS, () => timeUp(1) || streak >= REFUSALS, async (al) => {
     try {
       await checkAlbum(db, src, al, now);
       report.albumsChecked++;
+      streak = 0;
     } catch (e) {
       report.errors.push(`acclaim ${al.artist} – ${al.title}: ${(e as Error).message}`);
+      streak++;
     }
-  }
-
-  // Tidy: old headlines and past gigs are no longer shown.
-  await db.delete(articles).where(lt(articles.publishedAt, new Date(now.getTime() - 30 * DAY)));
-  await db.delete(gigs).where(lt(gigs.date, new Date(now.getTime() - DAY).toISOString().slice(0, 10)));
+  });
+  if (streak >= REFUSALS) report.errors.push(`acclaim: stopped after ${REFUSALS} failures in a row`);
+  else if (checked < unchecked.length) report.errors.push("stopped at album reviews: out of time, the rest carries over to the next run");
   return report;
 }
+
+/** Failures in a row that mean Wikipedia is refusing us, so the rest waits for the next run. */
+const REFUSALS = 5;
 
 /** Acclaimed albums saved before their Wikipedia page's highlights were read. */
 const beforeHighlights = and(eq(albums.acclaimed, true), isNotNull(albums.wikiUrl), lt(albums.checkedAt, HIGHLIGHTS_FROM));
@@ -549,7 +728,7 @@ async function checkAlbum(db: AnyDb, src: Sources, al: { key: string; title: str
 }
 
 /** Reads the highlights for those of these albums (by albumKey) saved without them. Each is only looked up once. */
-export async function refreshHighlights(db: AnyDb, src: Sources, keys: string[], now: Date, limit = 50) {
+export async function refreshHighlights(db: AnyDb, src: Sources, keys: string[], now: Date, limit = 50, stop = () => false) {
   const report = { checked: 0, errors: [] as string[] };
   if (!keys.length) return report;
   const due = await db
@@ -560,6 +739,7 @@ export async function refreshHighlights(db: AnyDb, src: Sources, keys: string[],
     .where(and(inArray(albums.key, [...new Set(keys)]), beforeHighlights, lt(albums.checkedAt, now)))
     .limit(limit);
   for (const al of due) {
+    if (stop()) break;
     try {
       // Acts nobody follows have no artist row; their key is their name in plain form, which matches just as well.
       await checkAlbum(db, src, { ...al, artist: al.artist ?? al.artistKey }, now, true);
@@ -584,7 +764,7 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
 }
 
 export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number };
-export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 120, reviewChecks: 40, covers: 150 };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 200, reviewChecks: 40, covers: 150 };
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
 /**
@@ -657,9 +837,11 @@ export async function runExtra(
     return { list: list.filter((r) => (r.artistIds ?? []).some((id) => confirmed.has(id))), verified: true };
   };
 
+  const top = mostPlayed(db);
   const due = await db
     .select({ key: artists.key, name: artists.name })
     .from(artists)
+    .leftJoin(top, eq(top.key, artists.key))
     .where(
       and(
         inArray(artists.key, followed),
@@ -671,7 +853,7 @@ export async function runExtra(
         ),
       ),
     )
-    .orderBy(sql`${artists.releasesAt} asc nulls first`)
+    .orderBy(sql`${artists.releasesAt} asc nulls first`, byPlays)
     .limit(limits.releaseArtists);
   let streak = 0;
   for (const a of due) {
@@ -747,7 +929,7 @@ export async function runExtra(
   if (src.cover) {
     const wanted = new Map<string, { artist: string; title: string }>();
     for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
-      const issue = await loadIssue(db, r.token, now);
+      const issue = await loadIssue(db, r.token, now).catch((e) => void report.errors.push(`shown albums: ${(e as Error).message}`));
       if (issue) for (const a of shownAlbums(issue)) wanted.set(coverKey(a.artist, a.title), a);
     }
     const keys = [...wanted.keys()];

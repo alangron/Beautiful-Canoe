@@ -1,4 +1,5 @@
 import { albumHighlights, WIKI_SOURCE } from "./highlights";
+import { spacer } from "./pace";
 import { artistKey } from "./text";
 
 /**
@@ -180,26 +181,35 @@ export function savedScores(found: Acclaim | null): { source: string; text: stri
 
 // ---------- fetching ----------
 
-async function api(params: Record<string, string>, f: typeof fetch) {
-  const url = new URL(API);
-  for (const [k, v] of Object.entries({ ...params, format: "json", formatversion: "2" })) url.searchParams.set(k, v);
-  const res = await f(url, { headers: { "User-Agent": UA } });
-  if (!res.ok) throw new Error(`Wikipedia ${res.status}`);
-  return res.json();
-}
+/** Wikimedia allows 200 requests a minute from a client that says who it is. */
+const paced = spacer(320);
 
 /** Look an album up on Wikipedia. Returns null if no matching album page is found. */
 export async function albumAcclaim(artist: string, album: string, f: typeof fetch = fetch): Promise<Acclaim | null> {
-  const search = await api({ action: "query", list: "search", srsearch: `${album} ${artist} album`, srlimit: "4" }, f);
-  const titles: string[] = (search.query?.search ?? []).map((r: { title: string }) => r.title);
+  // The search and the pages it finds in one request, to get the most out of the limit.
+  const url = new URL(API);
+  const params = {
+    action: "query",
+    generator: "search",
+    gsrsearch: `${album} ${artist} album`,
+    gsrlimit: "4",
+    prop: "revisions",
+    rvprop: "content",
+    rvslots: "main",
+    format: "json",
+    formatversion: "2",
+  };
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  if (f === fetch) await paced();
+  const res = await f(url, { headers: { "User-Agent": UA } });
+  if (!res.ok) throw new Error(`Wikipedia ${res.status}`);
+  const body = await res.json();
+  type Page = { title: string; index?: number; revisions?: { slots?: { main?: { content?: string } } }[] };
+  const pages: Page[] = [...(body.query?.pages ?? [])].sort((a: Page, b: Page) => (a.index ?? 0) - (b.index ?? 0));
   const want = artistKey(album);
-  const candidates = titles.filter((t) => artistKey(t.replace(/\s*\(.*\)$/, "")) === want);
-  for (const title of candidates.slice(0, 2)) {
-    const page = await api({ action: "query", prop: "revisions", rvprop: "content", rvslots: "main", titles: title, redirects: "1" }, f);
-    const p = page.query?.pages?.[0];
-    const text: string | undefined = p?.revisions?.[0]?.slots?.main?.content;
-    if (!text) continue;
-    const parsed = parseAlbumPage(p.title, text, artist);
+  for (const p of pages.filter((x) => artistKey(x.title.replace(/\s*\(.*\)$/, "")) === want).slice(0, 2)) {
+    const text = p.revisions?.[0]?.slots?.main?.content;
+    const parsed = text ? parseAlbumPage(p.title, text, artist) : null;
     if (parsed) return parsed;
   }
   return null;

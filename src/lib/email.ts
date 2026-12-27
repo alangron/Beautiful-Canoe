@@ -57,14 +57,16 @@ ${button(link, "Open your issue")}
 }
 
 /** The only email sent before a reader confirms. Says nothing the person signing up typed in, so it can't carry a message. */
-export function confirmEmail(link: string) {
+export function confirmEmail(link: string, holdHours: number) {
   const from = process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
   const intro = "Someone, hopefully you, asked for a Beautiful Canoe music magazine at this address. Confirm it's you and we'll start on your first issue.";
+  const place = `Places are limited, and we hold each one for ${holdHours} hours.`;
   const next = `Your first issue lands the morning after you confirm, then a fresh edition every Saturday.${from ? ` To keep it out of spam, add ${from} to your contacts.` : ""}`;
   const ignore = "If this wasn't you, ignore this email. You won't get any issues, and we delete the address within about a week.";
-  const text = `${intro}\n\nConfirm your email: ${link}\n\n${next}\n\n${ignore}`;
+  const text = `${intro}\n\nConfirm your email: ${link}\n\n${place}\n\n${next}\n\n${ignore}`;
   const html = letter(`<p>${intro}</p>
 ${button(link, "Confirm my email")}
+<p>${place}</p>
 <p>${next.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>
 <p style="color:#555;font-size:14px">${ignore}</p>`);
   return { subject: "Confirm your email for Beautiful Canoe", html, text };

@@ -1,3 +1,4 @@
+import { spacer } from "./pace";
 import { artistKey } from "./text";
 
 const API = "https://ws.audioscrobbler.com/2.0/";
@@ -8,6 +9,11 @@ export type WeightedArtist = { key: string; name: string; weight: number };
 
 type Fetch = typeof fetch;
 
+/** Last.fm asks for no more than about five calls a second. */
+const paced = spacer(200);
+/** Last.fm's own codes for "try again": operation failed, service offline, temporary error, rate limit exceeded. */
+const PASSING = new Set([8, 11, 16, 29]);
+
 async function call(params: Record<string, string>, f: Fetch = fetch) {
   const key = process.env.LASTFM_API_KEY;
   if (!key) throw new Error("LASTFM_API_KEY is not set");
@@ -16,13 +22,13 @@ async function call(params: Record<string, string>, f: Fetch = fetch) {
     url.searchParams.set(k, v);
   }
   for (let attempt = 0; attempt < 3; attempt++) {
+    if (f === fetch) await paced();
     const res = await f(url, { headers: { "User-Agent": "BeautifulCanoe/0.1" } });
     if (res.ok) {
       const body = await res.json();
-      if (body.error) throw new LastfmError(body.error, body.message);
-      return body;
-    }
-    if (res.status < 500 && res.status !== 429) throw new LastfmError(res.status, res.statusText);
+      if (!body.error) return body;
+      if (!PASSING.has(body.error)) throw new LastfmError(body.error, body.message);
+    } else if (res.status < 500 && res.status !== 429) throw new LastfmError(res.status, res.statusText);
     await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
   }
   throw new LastfmError(0, "Last.fm unavailable after retries");
