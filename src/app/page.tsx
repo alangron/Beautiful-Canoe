@@ -1,5 +1,8 @@
-import { Suspense } from "react";
+import { connection } from "next/server";
+import { cache, Suspense } from "react";
 import { CitySelect } from "./city-select";
+import { getDb } from "@/db";
+import { isFull, readerLimit } from "@/lib/confirm";
 import { emailConfigured } from "@/lib/email";
 import { resendLink, signUp } from "./actions";
 
@@ -31,6 +34,72 @@ async function ErrorNote({ searchParams }: { searchParams: PageProps<"/">["searc
   );
 }
 
+const full = cache(async () => {
+  await connection();
+  // If the check fails, show the form: signing up checks again.
+  return isFull(getDb()).catch(() => false);
+});
+
+/** Says near the top of the page when every place is taken. */
+async function FullNote() {
+  if (!(await full())) return null;
+  return (
+    <div className="error">
+      <b>Every place is taken for now.</b> Beautiful Canoe is just starting out, so it has room for {readerLimit()} readers.
+      More places will be available soon, so please check back.
+    </div>
+  );
+}
+
+/** The sign-up form or, when every place is taken, a way for readers to get their link. */
+async function SignUp() {
+  if (await full()) {
+    if (!emailConfigured()) return null;
+    return (
+      <form action={resendLink} className="signup">
+        <label>
+          Already a reader? We can email you your link.
+          <input type="email" name="email" required autoComplete="email" placeholder="Your email" />
+        </label>
+        <button type="submit">Email me my link</button>
+      </form>
+    );
+  }
+  return (
+    <form action={signUp} className="signup">
+      <label>
+        Email
+        <input type="email" name="email" required autoComplete="email" />
+      </label>
+      <label>
+        Last.fm username
+        <input name="lastfmUser" required autoComplete="off" />
+        <span className="hint">
+          Use Spotify? Make a free <a href="https://www.last.fm/join">Last.fm account</a>, then connect Spotify in{" "}
+          <a href="https://www.last.fm/settings/applications">Last.fm settings, under Applications</a>. Everything you
+          play is recorded from then on. Your first issue fills out as your history builds.
+        </span>
+      </label>
+      <label>
+        Home city
+        <CitySelect name="homeCity" required />
+      </label>
+      <label>
+        Second city
+        <CitySelect name="city2" />
+      </label>
+      <label>
+        Third city
+        <CitySelect name="city3" />
+      </label>
+      <label className="check">
+        <input type="checkbox" name="hideKids" defaultChecked /> Hide kids&apos; and Christmas music
+      </label>
+      <button type="submit">Make my magazine</button>
+    </form>
+  );
+}
+
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
     <>
@@ -50,6 +119,9 @@ export default function Home({ searchParams }: PageProps<"/">) {
             listening changes, your magazine changes too. A fresh edition in your inbox every Saturday morning. Free, no
             ads.
           </p>
+          <Suspense>
+            <FullNote />
+          </Suspense>
           <ul className="features">
             <li>
               <b>Built from your listening</b>Your most-played artists lead, and your top genres become the sections.
@@ -82,37 +154,9 @@ export default function Home({ searchParams }: PageProps<"/">) {
           <Suspense>
             <ErrorNote searchParams={searchParams} />
           </Suspense>
-          <form action={signUp} className="signup">
-            <label>
-              Email
-              <input type="email" name="email" required autoComplete="email" />
-            </label>
-            <label>
-              Last.fm username
-              <input name="lastfmUser" required autoComplete="off" />
-              <span className="hint">
-                Use Spotify? Make a free <a href="https://www.last.fm/join">Last.fm account</a>, then connect Spotify in{" "}
-                <a href="https://www.last.fm/settings/applications">Last.fm settings, under Applications</a>. Everything you
-                play is recorded from then on. Your first issue fills out as your history builds.
-              </span>
-            </label>
-            <label>
-              Home city
-              <CitySelect name="homeCity" required />
-            </label>
-            <label>
-              Second city
-              <CitySelect name="city2" />
-            </label>
-            <label>
-              Third city
-              <CitySelect name="city3" />
-            </label>
-            <label className="check">
-              <input type="checkbox" name="hideKids" defaultChecked /> Hide kids&apos; and Christmas music
-            </label>
-            <button type="submit">Make my magazine</button>
-          </form>
+          <Suspense fallback={<p className="src">Checking for places…</p>}>
+            <SignUp />
+          </Suspense>
           <p className="src">
             <a href="/privacy">Privacy: what we store and how to delete it</a>
           </p>

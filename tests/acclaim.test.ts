@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citedUrl, meetsBar, parseAlbumPage, parseScore, plain, templateParams } from "@/lib/acclaim";
+import { albumAcclaim, citedUrl, meetsBar, parseAlbumPage, parseScore, plain, templateParams } from "@/lib/acclaim";
 import { albumKey } from "@/lib/lastfm";
 
 // Shaped like a real Wikipedia album page (trimmed).
@@ -71,5 +71,24 @@ describe("albumKey", () => {
   it("merges editions of the same album", () => {
     expect(albumKey("Big Thief", "Capacity (Deluxe Edition)")).toBe(albumKey("Big Thief", "Capacity"));
     expect(albumKey("Big Thief", "Capacity [2023 Remaster]")).toBe("big thief|capacity");
+  });
+});
+
+describe("finding an album's page", () => {
+  const page = (title: string, index: number, artist: string) => ({
+    title,
+    index,
+    revisions: [{ slots: { main: { content: `{{Infobox album\n| type = studio\n| artist = ${artist}\n| released = 2017\n}}\n{{Music ratings\n| MC = 80/100\n}}` } } }],
+  });
+  const wiki = (pages: unknown[]) => (async () => new Response(JSON.stringify(pages.length ? { query: { pages } } : { batchcomplete: true }))) as typeof fetch;
+
+  it("reads the best match by this artist from one request", async () => {
+    const f = wiki([page("Capacity (Big Thief album)", 2, "[[Big Thief]]"), page("Capacity (Someone album)", 1, "Someone"), page("Big Thief", 3, "Big Thief")]);
+    expect(await albumAcclaim("Big Thief", "Capacity", f)).toMatchObject({ wikiTitle: "Capacity (Big Thief album)", acclaimed: true, year: 2017 });
+  });
+
+  it("finds nothing when no page matches", async () => {
+    expect(await albumAcclaim("Big Thief", "Capacity", wiki([]))).toBeNull();
+    expect(await albumAcclaim("Big Thief", "Capacity", wiki([page("Capacity (Someone album)", 1, "Someone")]))).toBeNull();
   });
 });

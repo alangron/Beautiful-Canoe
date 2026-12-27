@@ -23,7 +23,7 @@ export async function runSpotify(db: AnyDb, src: Sources = liveSources, now = ne
   const started = Date.now();
   const wanted = new Map<string, { artist: string; title: string }>();
   for (const r of await db.select({ token: readers.token }).from(readers).where(isNotNull(readers.confirmedAt))) {
-    const issue = await loadIssue(db, r.token, now);
+    const issue = await loadIssue(db, r.token, now).catch((e) => void report.errors.push(`shown albums: ${(e as Error).message}`));
     // "If you like" acts have no title: they link to the artist, not an album.
     if (issue) for (const a of shownAlbums(issue)) if (a.title) wanted.set(coverKey(a.artist, a.title), a);
   }

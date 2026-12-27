@@ -37,7 +37,15 @@ export async function sendWeeklyEmails(
 
   const ready: { id: string; msg: OutgoingEmail }[] = [];
   for (const r of due) {
-    const issue = await loadIssue(db, r.token, now);
+    // One reader's issue failing to load must not stop everyone else's email.
+    const issue = await loadIssue(db, r.token, now).catch((e) => {
+      console.error("issue for email failed", e);
+      return undefined;
+    });
+    if (issue === undefined) {
+      report.failed++;
+      continue;
+    }
     if (!issue || issue.progress.building) {
       report.skipped++;
       continue;

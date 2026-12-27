@@ -45,9 +45,12 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
 
   if (src.similar) {
     const tops = new Set([...byReader.values()].flatMap((list) => list.slice(0, SIMILAR_TOP_ARTISTS).map((r) => r.artistKey)));
+    // Each reader's most-played artists count most, so they go first.
+    const rank = new Map<string, number>();
+    for (const list of byReader.values()) list.forEach((r, i) => rank.set(r.artistKey, Math.min(i, rank.get(r.artistKey) ?? i)));
     const due = tops.size
       ? await db
-          .select({ key: artists.key, name: artists.name })
+          .select({ key: artists.key, name: artists.name, at: artists.similarAt })
           .from(artists)
           .where(
             and(
@@ -60,10 +63,9 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
               ),
             ),
           )
-          .orderBy(sql`${artists.similarAt} asc nulls first`)
-          .limit(SIMILAR_LIMIT)
       : [];
-    for (const a of due) {
+    due.sort((x, y) => Number(!!x.at) - Number(!!y.at) || (rank.get(x.key) ?? 0) - (rank.get(y.key) ?? 0));
+    for (const a of due.slice(0, SIMILAR_LIMIT)) {
       if (spent(0.5)) {
         report.errors.push("stopped at similar: out of time, the rest carries over to tomorrow");
         break;
@@ -181,7 +183,22 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       return otherwise;
     }
   };
-  for (const r of noFamily) {
+  // Readers with the fewest acts so far go first, and each gets an even share of the time left: looking up reviews of
+  // one reader's side projects can take minutes.
+  const sofar = new Map(
+    (
+      await db
+        .select({ id: readerFamilyPicks.readerId, n: sql<number>`count(*)::int` })
+        .from(readerFamilyPicks)
+        .where(and(eq(readerFamilyPicks.week, week), coreOnly))
+        .groupBy(readerFamilyPicks.readerId)
+    ).map((r) => [r.id, r.n]),
+  );
+  noFamily.sort((x, y) => (sofar.get(x.id) ?? 0) - (sofar.get(y.id) ?? 0));
+  for (const [turn, r] of noFamily.entries()) {
+    const from = Date.now() - started;
+    const share = (budgetMs - from) / (noFamily.length - turn);
+    const shareSpent = (part: number) => Date.now() - started >= from + share * part;
     if (spent(1)) {
       report.errors.push("stopped at family tree: out of time, the rest carries over to tomorrow");
       break;
@@ -217,7 +234,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
       report.familyReviewed += await reviewFamily(db, src, candidates, {
         reviewed: new Set((await acclaimedAlbums(db, candidateKeys)).map((a) => a.artistKey)),
         info,
-        stop: () => spent(0.7),
+        stop: () => shareSpent(0.7),
         errors: report.errors,
         now,
       });
@@ -235,7 +252,7 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
           if (core) cores.set(mbid, core);
           return core ?? new Set();
         },
-        stop: () => spent(1),
+        stop: () => shareSpent(1),
       });
       if (picks.length) await db.delete(readerFamilyPicks).where(and(eq(readerFamilyPicks.readerId, r.id), eq(readerFamilyPicks.week, week), not(coreOnly)));
       for (const [i, p] of picks.entries()) {

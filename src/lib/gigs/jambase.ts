@@ -24,13 +24,45 @@ export type JamBaseEvent = {
 
 const API = "https://api.data.jambase.com/v3/events";
 
+/** Most calls one city's search takes, at 100 events each. New York has about 3,000 events in range; the soonest come first. */
+export const JAMBASE_MAX_PAGES = 40;
+
+export type JamBaseQuota = { quota: number | null; usedCalls: number; remainingCalls: number | null; periodStart: string; periodEnd: string };
+
+/** This month's use of the JamBase plan. Asking is free. */
+export async function jambaseQuota(f: typeof fetch = fetch): Promise<JamBaseQuota> {
+  const res = await f("https://api.data.jambase.com/v3/quota", { headers: { Authorization: `Bearer ${process.env.JAMBASE_API_KEY}` } });
+  if (!res.ok) throw new Error(`JamBase quota ${res.status}`);
+  const q = await res.json();
+  if (typeof q?.usedCalls !== "number" || (q.quota !== null && typeof q.remainingCalls !== "number")) throw new Error("JamBase quota: unexpected reply");
+  return q;
+}
+
+/** Calls always left unspent: JamBase charges for every call over the free quota. */
+export const JAMBASE_RESERVE = 30;
+
+/**
+ * How many calls a search of one city may use now. The free plan doesn't stop at its 1,000 calls a month, it bills for
+ * the rest, so nothing is searched once they're nearly gone. A city's first search may use whatever is left. Repeat
+ * searches wait while the month's calls are being used faster than the month is passing, so with many cities each is
+ * searched less often than weekly instead of running out halfway through.
+ */
+export function jambaseAllowance(q: JamBaseQuota, first: boolean, now: Date): number {
+  if (q.quota === null) return JAMBASE_MAX_PAGES;
+  const left = Math.max(0, Math.min(JAMBASE_MAX_PAGES, (q.remainingCalls ?? 0) - JAMBASE_RESERVE));
+  if (first) return left;
+  const start = Date.parse(q.periodStart);
+  const passed = (now.getTime() - start) / (Date.parse(q.periodEnd) - start);
+  return q.usedCalls <= q.quota * passed ? left : 0;
+}
+
 /** Concerts within 20 miles of a city, from the JamBase Data API. Needs JAMBASE_API_KEY. */
 export async function jambaseCityEvents(
   city: City,
   from: string,
   to: string,
   f: typeof fetch = fetch,
-  maxPages = 25,
+  maxPages = JAMBASE_MAX_PAGES,
 ): Promise<JamBaseEvent[]> {
   const apiKey = process.env.JAMBASE_API_KEY;
   if (!apiKey) return [];
