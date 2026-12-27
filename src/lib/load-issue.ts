@@ -7,7 +7,6 @@ import type { AnyDb } from "@/jobs/weekly";
 import { attachCovers, buildIssue, coverKey, type Issue, type IssueAlbum, issueSaturday, OUT_NOW_DAYS, PICKS_DAYS, RADAR_DAYS, shownAlbums } from "./issue";
 import { albumKey } from "./lastfm";
 import { artistKey } from "./text";
-import { affiliateRules } from "./tickets";
 
 const { readers, readerArtists, readerAlbums, readerGigs, readerDiscoveries, readerFamilyPicks, albums, artists, articles, gigs, releases, reviews, covers } = schema;
 const DAY = 86_400_000;
@@ -46,7 +45,7 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     .where(eq(readerArtists.readerId, reader.id));
   const keys = ra.map((r) => r.artistKey);
   if (!keys.length) {
-    return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], rules: [], now });
+    return buildIssue({ reader, readerArtists: [], artists: [], articles: [], gigs: [], now });
   }
   const home = cityByKey(reader.homeCity);
   // Gigs by anyone near the home city soon, for hometown picks (buildIssue applies the exact distance).
@@ -116,7 +115,6 @@ async function loadFor(db: AnyDb, reader: typeof readers.$inferSelect, now: Date
     goingGigs: goingRows,
     discovery: discovery && { artist: discovery.artist, because: discovery.because, album: upToDate(discovery.artist, discovery.album) },
     familyPicks: familyRows.map((f) => ({ artist: f.artist, from: f.fromArtist, people: f.people, album: upToDate(f.artist, f.album) })),
-    rules: affiliateRules(),
     now,
   });
   // Covers and real Deezer links for the albums this issue shows, found by the nightly job.

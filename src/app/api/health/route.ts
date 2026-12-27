@@ -17,7 +17,6 @@ export async function GET(request: Request) {
     RESEND_API_KEY: Boolean(process.env.RESEND_API_KEY),
     EMAIL_FROM: Boolean(process.env.EMAIL_FROM),
     SITE_URL: Boolean(process.env.SITE_URL),
-    AFFILIATE_RULES: Boolean(process.env.AFFILIATE_RULES),
     KOFI_URL: Boolean(process.env.KOFI_URL),
   };
   let port: string | null = null;
