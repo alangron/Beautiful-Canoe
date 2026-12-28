@@ -31,7 +31,7 @@ import {
   type WeightedArtist,
 } from "@/lib/lastfm";
 import type { FamilyLink } from "@/lib/family";
-import { albumIsBy, artistFamily, bandCore, artistReleases, type FoundRelease, spotifyAlbum } from "@/lib/musicbrainz";
+import { albumIsBy, artistFamily, bandCore, artistReleases, type FoundRelease, RELEASE_BATCH, spotifyAlbum } from "@/lib/musicbrainz";
 import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/news";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -73,8 +73,8 @@ export type Sources = {
   cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
   /** A new or upcoming release's cover by its MusicBrainz id, for those Deezer has no cover for. Optional (Cover Art Archive). */
   releaseCover?: (releaseGroupId: string) => Promise<string | null>;
-  /** Albums and EPs first released between two dates. Optional (MusicBrainz). */
-  releases?: (name: string, from: string, to: string) => Promise<FoundRelease[]>;
+  /** Albums and EPs by any of these artists first released between two dates. Optional (MusicBrainz). */
+  releases?: (names: string[], from: string, to: string) => Promise<FoundRelease[]>;
   /** An album's Spotify page, null when unknown (the Spotify job). Optional (MusicBrainz). */
   spotify?: (artist: string, title: string) => Promise<string | null>;
   /** Last.fm similar artists, for "If you like X" and "New to you" (the discover job). Optional. */
@@ -142,12 +142,9 @@ export const liveSources: Sources = {
     return popular.length ? deezerStarters(name, popular) : [];
   },
   acclaim: (artist, album) => albumAcclaim(artist, album),
-  // MusicBrainz asks for no more than one request a second.
-  releases: async (name, from, to) => {
-    await sleep(1100);
-    return artistReleases(name, from, to);
-  },
+  releases: (names, from, to) => artistReleases(names, from, to),
   family: (name, albums, until) => artistFamily(name, albums, fetch, undefined, until),
+  // MusicBrainz asks for no more than one request a second.
   albumIsBy: async (mbid, title) => {
     await sleep(1100);
     return albumIsBy(mbid, title);
@@ -764,7 +761,7 @@ export function dedupe(found: FoundGig[]): FoundGig[] {
 }
 
 export type ExtraLimits = { releaseArtists: number; reviewChecks: number; covers: number };
-export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 200, reviewChecks: 40, covers: 150 };
+export const DEFAULT_EXTRA_LIMITS: ExtraLimits = { releaseArtists: 1000, reviewChecks: 40, covers: 150 };
 /** The extra job may run for 300 s (route maxDuration); leave room to log its report. */
 export const EXTRA_BUDGET_MS = 240_000;
 /**
@@ -780,7 +777,7 @@ const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
 
 /**
  * The second daily job (kept apart because MusicBrainz must be called slowly):
- * 1. Release radar: ask MusicBrainz for each followed artist's albums and EPs from
+ * 1. Release radar: ask MusicBrainz for followed artists' albums and EPs, 20 artists at a time, from
  *    30 days ago to 10 weeks ahead, once a week per artist.
  * 2. Reception: look up the reviews (Wikipedia ratings box) of releases out in the
  *    past three weeks, every two days, since reviews keep arriving.
@@ -856,35 +853,39 @@ export async function runExtra(
     .orderBy(sql`${artists.releasesAt} asc nulls first`, byPlays)
     .limit(limits.releaseArtists);
   let streak = 0;
-  for (const a of due) {
+  for (let i = 0; i < due.length; i += RELEASE_BATCH) {
     if (timeUp("releases")) break;
+    const batch = due.slice(i, i + RELEASE_BATCH);
     try {
-      const found = await sameAct(a.key, await src.releases(a.name, from, to));
-      // Forget earlier finds that turned out to be another act with the same name.
-      if (found.verified) {
-        const keep = found.list.map((r) => r.id);
-        await db
-          .delete(releases)
-          .where(
-            and(
-              eq(releases.artistKey, a.key),
-              sql`${releases.date} between ${from} and ${to}`,
-              ...(keep.length ? [sql`${releases.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})`] : []),
-            ),
-          );
+      const all = await src.releases(batch.map((a) => a.name), from, to);
+      for (const a of batch) {
+        const found = await sameAct(a.key, all.filter((r) => r.artistKey === artistKey(a.name)));
+        // Forget earlier finds that turned out to be another act with the same name.
+        if (found.verified) {
+          const keep = found.list.map((r) => r.id);
+          await db
+            .delete(releases)
+            .where(
+              and(
+                eq(releases.artistKey, a.key),
+                sql`${releases.date} between ${from} and ${to}`,
+                ...(keep.length ? [sql`${releases.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})`] : []),
+              ),
+            );
+        }
+        for (const r of found.list) {
+          await db
+            .insert(releases)
+            .values({ ...r, artistKey: a.key })
+            .onConflictDoUpdate({ target: releases.id, set: { title: r.title, type: r.type, date: r.date } });
+          report.releases++;
+        }
+        await db.update(artists).set({ releasesAt: now }).where(eq(artists.key, a.key));
+        report.releaseArtists++;
       }
-      for (const r of found.list) {
-        await db
-          .insert(releases)
-          .values({ ...r, artistKey: a.key })
-          .onConflictDoUpdate({ target: releases.id, set: { title: r.title, type: r.type, date: r.date } });
-        report.releases++;
-      }
-      await db.update(artists).set({ releasesAt: now }).where(eq(artists.key, a.key));
-      report.releaseArtists++;
       streak = 0;
     } catch (e) {
-      report.errors.push(`releases ${a.name}: ${(e as Error).message}`);
+      report.errors.push(`releases ${batch[0].name} and ${batch.length - 1} more: ${(e as Error).message}`);
       // MusicBrainz is refusing us: stop for today rather than hammer it (unchecked artists go first tomorrow).
       if (++streak >= 3) {
         report.errors.push("releases: stopped after 3 failures in a row");

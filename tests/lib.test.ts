@@ -193,8 +193,33 @@ describe("MusicBrainz retries", () => {
         ? new Response("slow down", { status: 503, headers: { "retry-after": "0.01" } })
         : Response.json({ "release-groups": [] });
     }) as unknown as typeof fetch;
-    expect(await artistReleases("Geese", "2026-12-01", "2027-01-31", f)).toEqual([]);
+    expect(await artistReleases(["Geese"], "2026-12-01", "2027-01-31", f, async () => {})).toEqual([]);
     expect(calls).toBe(2);
+  });
+
+  it("asks about many artists in one search, and splits them when there are too many results", async () => {
+    const group = (name: string) => ({ id: `rg-${name}`, title: `${name} LP`, "primary-type": "Album", "first-release-date": "2027-01-10", "artist-credit": [{ artist: { id: `mb-${name}`, name } }] });
+    const queries: string[] = [];
+    let tooMany = false;
+    const f = (async (url: string) => {
+      const q = new URL(url).searchParams.get("query")!;
+      queries.push(q);
+      const named = ["Geese", "Low", "Low Roar"].filter((n) => q.includes(`"${n}"`) || n === "Low Roar");
+      return Response.json({ count: tooMany && q.includes(" OR \"") ? 150 : named.length, "release-groups": named.map(group) });
+    }) as unknown as typeof fetch;
+    const ask = () => artistReleases(["Geese", "Low"], "2026-12-01", "2027-01-31", f, async () => {});
+    const titles = ["Geese LP", "Low LP"]; // not Low Roar's, though the search matches it
+    expect((await ask()).map((r) => r.title)).toEqual(titles);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('artist:("Geese" OR "Low")');
+    tooMany = true;
+    expect((await ask()).map((r) => r.title)).toEqual(titles);
+    expect(queries).toHaveLength(4);
+  });
+
+  it("does not take an unreadable reply for no releases", async () => {
+    const f = (async () => new Response("<html>")) as unknown as typeof fetch;
+    await expect(artistReleases(["Geese"], "2026-12-01", "2027-01-31", f, async () => {})).rejects.toThrow("unreadable");
   });
 });
 
