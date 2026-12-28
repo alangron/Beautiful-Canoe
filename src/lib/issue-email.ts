@@ -200,7 +200,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
     `<p style="font-family:${SANS};font-size:13px;color:#666;margin:24px 0 0">This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you. ${link(`${links.issueUrl}#artists`, "See which", "color:#666")}</p>`,
   );
   text.push("", `This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you.`);
-  text.push("", `Full issue: ${links.issueUrl}`, ...(links.settingsUrl ? [`Settings: ${links.settingsUrl}`] : []), `Unsubscribe: ${links.unsubscribeUrl}`);
+  text.push("", `Full issue: ${links.issueUrl}`, ...(links.settingsUrl ? [`Share your edition: ${links.settingsUrl}#share`, `Settings: ${links.settingsUrl}`] : []), `Unsubscribe: ${links.unsubscribeUrl}`);
 
   // A fresh message, because a reply quotes the whole issue and its many links get it filed as spam.
   const feedback = links.feedbackEmail && `mailto:${links.feedbackEmail}?subject=${encodeURIComponent("Beautiful Canoe feedback")}`;
@@ -212,6 +212,7 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
 ${body.join("\n")}
 <div style="margin-top:28px;border-top:4px solid #111;padding-top:12px;font-family:${SANS};font-size:12px;color:#666;line-height:1.6">
 <p style="margin:0 0 6px">${link(links.issueUrl, "Read the full issue on the web", "color:#111;font-weight:bold")}</p>
+${links.settingsUrl ? `<p style="margin:0 0 6px">Know someone who'd like this? ${link(`${links.settingsUrl}#share`, "Share your edition", "color:#111;font-weight:bold")}</p>` : ""}
 ${feedback ? `<p style="margin:0 0 6px">Spotted a mistake, or have an idea? ${link(feedback, "Send feedback", "color:#111;font-weight:bold")}</p>` : ""}
 ${links.kofiUrl ? `<p style="margin:0 0 6px">Beautiful Canoe is free and ad-free. ${link(links.kofiUrl, "Buy me a beer")} to help keep it afloat.</p>` : ""}
 <p style="margin:0 0 6px">Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer and Wikipedia (CC BY-SA). Pictures belong to their publishers.</p>

@@ -81,3 +81,12 @@ describe("feedback link", () => {
     expect(send().html).not.toContain("mailto:");
   });
 });
+
+describe("share link", () => {
+  it("goes to the sharing part of the reader's settings, and is left out without a settings link", () => {
+    const { html, text } = renderIssueEmail(empty, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u", settingsUrl: "https://bc.test/s" });
+    expect(html).toContain('href="https://bc.test/s#share"');
+    expect(text).toContain("Share your edition: https://bc.test/s#share");
+    expect(mail(empty).html).not.toContain("Share your edition");
+  });
+});
