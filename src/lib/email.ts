@@ -6,11 +6,12 @@ export function emailConfigured(): boolean {
 /** The address emails come from, without the name in front. Readers' replies and feedback go here. */
 export const senderAddress = (): string => process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
 
-export async function sendEmail(to: string, subject: string, html: string, text: string): Promise<boolean> {
+/** With a `key`, sending again with the same one within a day does nothing. */
+export async function sendEmail(to: string, subject: string, html: string, text: string, key?: string): Promise<boolean> {
   if (!emailConfigured()) return false;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json", ...(key && { "Idempotency-Key": key }) },
     body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to], subject, html, text }),
   });
   if (!res.ok) console.error("email failed", res.status, await res.text().catch(() => ""));

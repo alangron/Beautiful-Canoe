@@ -16,6 +16,8 @@ export async function GET(request: Request) {
     JAMBASE_API_KEY: Boolean(process.env.JAMBASE_API_KEY),
     RESEND_API_KEY: Boolean(process.env.RESEND_API_KEY),
     EMAIL_FROM: Boolean(process.env.EMAIL_FROM),
+    RESEND_WEBHOOK_SECRET: Boolean(process.env.RESEND_WEBHOOK_SECRET),
+    FEEDBACK_TO: Boolean(process.env.FEEDBACK_TO),
     SITE_URL: Boolean(process.env.SITE_URL),
     KOFI_URL: Boolean(process.env.KOFI_URL),
   };
