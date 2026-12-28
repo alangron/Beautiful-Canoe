@@ -3,6 +3,9 @@ export function emailConfigured(): boolean {
   return !!process.env.RESEND_API_KEY && !!process.env.EMAIL_FROM;
 }
 
+/** The address emails come from, without the name in front. Readers' replies and feedback go here. */
+export const senderAddress = (): string => process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
+
 export async function sendEmail(to: string, subject: string, html: string, text: string): Promise<boolean> {
   if (!emailConfigured()) return false;
   const res = await fetch("https://api.resend.com/emails", {
@@ -58,7 +61,7 @@ ${button(link, "Open your issue")}
 
 /** The only email sent before a reader confirms. Says nothing the person signing up typed in, so it can't carry a message. */
 export function confirmEmail(link: string, holdHours: number) {
-  const from = process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? process.env.EMAIL_FROM ?? "";
+  const from = senderAddress();
   const intro = "Someone, hopefully you, asked for a Beautiful Canoe music magazine at this address. Confirm it's you and we'll start on your first issue.";
   const place = `Places are limited, and we hold each one for ${holdHours} hours.`;
   const next = `Your first issue lands the morning after you confirm, then a fresh edition every Saturday.${from ? ` To keep it out of spam, add ${from} to your contacts.` : ""}`;

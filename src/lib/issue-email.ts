@@ -3,7 +3,7 @@ import { HOMEWORK_TITLE, homeworkAnchor } from "./homework";
 import type { GigRow, Headline, Issue, ReleaseRow } from "./issue";
 import { type RecItem, type RecText, recommendations } from "./recommendations";
 
-type Links = { issueUrl: string; unsubscribeUrl: string; settingsUrl?: string; kofiUrl?: string; first?: boolean };
+type Links = { issueUrl: string; unsubscribeUrl: string; settingsUrl?: string; kofiUrl?: string; feedbackEmail?: string; first?: boolean };
 type ScoreList = { source: string; text: string; url: string | null }[];
 
 const esc = (s: string) =>
@@ -202,12 +202,17 @@ export function renderIssueEmail(issue: Issue, links: Links): { subject: string;
   text.push("", `This issue covers ${issue.covered.length} of the ${checkedCount} artists we checked for you.`);
   text.push("", `Full issue: ${links.issueUrl}`, ...(links.settingsUrl ? [`Settings: ${links.settingsUrl}`] : []), `Unsubscribe: ${links.unsubscribeUrl}`);
 
+  // A fresh message, because a reply quotes the whole issue and its many links get it filed as spam.
+  const feedback = links.feedbackEmail && `mailto:${links.feedbackEmail}?subject=${encodeURIComponent("Beautiful Canoe feedback")}`;
+  if (feedback) text.push(`Spotted a mistake, or have an idea? Write to ${links.feedbackEmail}`);
+
   const html = `<!doctype html><html><body style="margin:0;background:#f4f3f0"><div style="max-width:620px;margin:0 auto;background:#fff;padding:24px 22px;color:#111">
 <div style="font-family:Impact,'Anton',${SANS};font-size:44px;line-height:1;letter-spacing:1px">BEAUTIFUL<span style="color:${RED}">/</span>CANOE</div>
 <div style="font-family:${SANS};font-size:13px;font-weight:bold;border-bottom:6px solid #111;padding:6px 0 10px;margin-bottom:16px">Issue ${issue.number} · Week of ${esc(long(issue.weekOf))} · ${link(links.issueUrl, "Read on the web")}</div>
 ${body.join("\n")}
 <div style="margin-top:28px;border-top:4px solid #111;padding-top:12px;font-family:${SANS};font-size:12px;color:#666;line-height:1.6">
 <p style="margin:0 0 6px">${link(links.issueUrl, "Read the full issue on the web", "color:#111;font-weight:bold")}</p>
+${feedback ? `<p style="margin:0 0 6px">Spotted a mistake, or have an idea? ${link(feedback, "Send feedback", "color:#111;font-weight:bold")}</p>` : ""}
 ${links.kofiUrl ? `<p style="margin:0 0 6px">Beautiful Canoe is free and ad-free. ${link(links.kofiUrl, "Buy me a beer")} to help keep it afloat.</p>` : ""}
 <p style="margin:0 0 6px">Data from Last.fm, Skiddle, JamBase, MusicBrainz, Deezer and Wikipedia (CC BY-SA). Pictures belong to their publishers.</p>
 <p style="margin:0">You get this because you signed up at Beautiful Canoe. ${links.settingsUrl ? `${link(links.settingsUrl, "Settings", "color:#666")} · ` : ""}${link(links.unsubscribeUrl, "Unsubscribe", "color:#666")}</p>

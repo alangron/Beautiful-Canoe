@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { type OutgoingEmail, sendBatch } from "@/lib/email";
+import { type OutgoingEmail, sendBatch, senderAddress } from "@/lib/email";
 import { issueSaturday } from "@/lib/issue";
 import { renderIssueEmail } from "@/lib/issue-email";
 import { loadIssue } from "@/lib/load-issue";
@@ -57,6 +57,7 @@ export async function sendWeeklyEmails(
       unsubscribeUrl,
       settingsUrl,
       kofiUrl: process.env.KOFI_URL || undefined,
+      feedbackEmail: senderAddress() || undefined,
       first: !r.lastEmailedAt,
     });
     ready.push({
