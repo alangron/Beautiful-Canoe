@@ -9,6 +9,7 @@ import { CitySelect } from "@/app/city-select";
 import { getDb, schema } from "@/db";
 import { NAME_MAX, shareOf } from "@/lib/bookmarks";
 import { siteUrl } from "@/lib/email";
+import { ScrollToHash } from "./scroll-to-hash";
 
 export const metadata: Metadata = { title: "Settings · Beautiful Canoe", robots: { index: false } };
 
@@ -22,6 +23,7 @@ async function Content({ params, searchParams }: PageProps<"/settings/[token]">)
   const shareUrl = share && `${siteUrl((await headers()).get("host"))}/edition/${share.shareId}`;
   return (
     <div className="wrap narrow">
+      <ScrollToHash />
       <h1 className="pitch">Your settings</h1>
       {saved === "1" && <p className="notice">Saved. New cities are searched for gigs overnight, so they show up in tomorrow&apos;s issue.</p>}
       <p className="src">

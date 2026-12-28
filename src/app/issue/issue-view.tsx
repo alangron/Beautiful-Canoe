@@ -478,6 +478,11 @@ export function IssueView(props: { issue: Issue; token?: string; notice?: ReactN
 
       <footer className="band foot">
         <div className="wrap">
+          {token && (
+            <p>
+              Know someone who&apos;d like this? <a href={`/settings/${token}#share`}>Share your edition</a>
+            </p>
+          )}
           {kofi && (
             <p>
               {cost > 0
