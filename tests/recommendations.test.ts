@@ -71,3 +71,13 @@ describe("weekly rotation", () => {
     expect([gaps(1), gaps(2)]).toEqual([["a0", "a1", "a2"], ["a3", "a4", "a5"]]);
   });
 });
+
+describe("feedback link", () => {
+  const send = (feedbackEmail?: string) => renderIssueEmail(empty, { issueUrl: "https://bc.test/i", unsubscribeUrl: "https://bc.test/u", feedbackEmail });
+  it("starts a fresh message to the sender, and is left out when there's no address", () => {
+    const { html, text } = send("issues@bc.test");
+    expect(html).toContain('href="mailto:issues@bc.test?subject=Beautiful%20Canoe%20feedback"');
+    expect(text).toContain("Write to issues@bc.test");
+    expect(send().html).not.toContain("mailto:");
+  });
+});
