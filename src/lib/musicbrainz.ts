@@ -38,14 +38,35 @@ async function mbGet<T>(path: string, params: Record<string, string>, f: typeof 
   return res.json().catch(() => null);
 }
 
+/** Artists asked about in one release search. MusicBrainz is often busy, so fewer, bigger requests get far more done. */
+export const RELEASE_BATCH = 20;
+/** The most results MusicBrainz returns to one search. */
+const MAX_RESULTS = 100;
+
 /**
- * Albums and EPs by an artist first released between two dates (YYYY-MM-DD), from MusicBrainz.
- * MusicBrainz allows about one request a second; the caller spaces calls out.
+ * Albums and EPs by any of these artists first released between two dates (YYYY-MM-DD), from MusicBrainz, in one
+ * search. If there are too many results for one reply, the artists are split in two and asked about again.
+ * MusicBrainz allows about one request a second; `wait` runs before each.
  */
-export async function artistReleases(name: string, from: string, to: string, f: typeof fetch = fetch): Promise<FoundRelease[]> {
-  const q = `artist:"${name.replace(/"/g, "")}" AND firstreleasedate:[${from} TO ${to}] AND (primarytype:album OR primarytype:ep)`;
-  const body = await mbGet<{ "release-groups"?: MbReleaseGroup[] }>("release-group", { query: q, limit: "25" }, f);
-  return parseReleaseGroups(name, body?.["release-groups"] ?? [], from, to);
+export async function artistReleases(
+  names: string[],
+  from: string,
+  to: string,
+  f: typeof fetch = fetch,
+  wait: () => Promise<void> = pause,
+): Promise<FoundRelease[]> {
+  const acts = names.filter((n) => artistKey(n));
+  if (!acts.length) return [];
+  const q = `artist:(${acts.map(quoted).join(" OR ")}) AND firstreleasedate:[${from} TO ${to}] AND (primarytype:album OR primarytype:ep)`;
+  await wait();
+  const body = await mbGet<{ count?: number; "release-groups"?: MbReleaseGroup[] }>("release-group", { query: q, limit: String(MAX_RESULTS) }, f, 6);
+  // An unreadable reply is not "no releases": leave these artists to be asked about again.
+  if (!body) throw new Error("MusicBrainz sent an unreadable reply");
+  if ((body.count ?? 0) > MAX_RESULTS && names.length > 1) {
+    const half = Math.ceil(names.length / 2);
+    return [...(await artistReleases(names.slice(0, half), from, to, f, wait)), ...(await artistReleases(names.slice(half), from, to, f, wait))];
+  }
+  return names.flatMap((name) => parseReleaseGroups(name, body["release-groups"] ?? [], from, to));
 }
 
 /** Keeps exact-dated studio albums and EPs credited to the artist (no live albums, compilations or remixes). */

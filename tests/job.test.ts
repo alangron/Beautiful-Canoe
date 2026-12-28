@@ -249,8 +249,8 @@ describe("daily job and issue", () => {
         ...(await fake.feeds()),
         { title: "Geese - Full Performance (Live on KEXP)", url: "https://youtube.com/watch?v=1", source: "KEXP", publishedAt: new Date("2026-12-02T10:00:00Z"), kind: "video" },
       ],
-      releases: async (name) =>
-        name === "Geese"
+      releases: async (names) =>
+        names.includes("Geese")
           ? [
               { id: "rg1", artistKey: "geese", title: "New One", type: "Album", date: "2026-11-27" },
               { id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" },
@@ -273,8 +273,8 @@ describe("daily job and issue", () => {
     const asked: string[] = [];
     const twoGeese: Sources = {
       ...fake,
-      releases: async (name) =>
-        name === "Geese"
+      releases: async (names) =>
+        names.includes("Geese")
           ? [
               { id: "rg1", artistKey: "geese", title: "Ours", type: "Album", date: "2027-01-16", artistIds: ["mb-ours"] },
               { id: "rg2", artistKey: "geese", title: "Namesake", type: "Album", date: "2027-01-20", artistIds: ["mb-other"] },
@@ -294,7 +294,7 @@ describe("daily job and issue", () => {
     const asked: string[] = [];
     const withCovers: Sources = {
       ...fake,
-      releases: async (name) => (name === "Geese" ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
+      releases: async (names) => (names.includes("Geese") ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
       cover: async (artist, title) => {
         asked.push(`${artist} – ${title}`);
         return title === "Next One" ? { coverUrl: "https://c/next.jpg", deezerUrl: "https://www.deezer.com/album/9" } : { coverUrl: null, deezerUrl: null };
@@ -319,7 +319,7 @@ describe("daily job and issue", () => {
     const asked: string[] = [];
     const src: Sources = {
       ...fake,
-      releases: async (name) => (name === "Geese" ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
+      releases: async (names) => (names.includes("Geese") ? [{ id: "rg2", artistKey: "geese", title: "Next One", type: "EP", date: "2027-01-16" }] : []),
       cover: async (_, title) => (asked.push(title), deezer),
       releaseCover: async (id) => (expect(id).toBe("rg2"), archive()),
     };
@@ -402,6 +402,11 @@ describe("daily job and issue", () => {
     };
     await runDaily(db, src, NOW);
     await db.insert(schema.releases).values({ id: "r1", artistKey: "geese", title: "Getting Killed", type: "Album", date: "2026-11-25" });
+    // More artists than one MusicBrainz search asks about.
+    const others = Array.from({ length: 25 }, (_, i) => ({ key: `act ${i}`, name: `Act ${i}`, tagsAt: NOW, gigsAt: NOW }));
+    await db.insert(schema.artists).values(others);
+    const [me] = await db.select().from(schema.readers);
+    await db.insert(schema.readerArtists).values(others.map((a) => ({ readerId: me.id, artistKey: a.key, weight: 1 })));
     let asked = 0;
     const budget = 4000;
     // One lookup uses up the releases share (65%) and no more.
