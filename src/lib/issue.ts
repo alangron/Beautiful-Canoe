@@ -15,6 +15,7 @@ export type IssueReader = {
   city3: string | null;
   hideKids: boolean;
   createdAt: Date;
+  confirmedAt?: Date | null;
   /** Null until their first issue email; optional so test fixtures can leave it out. */
   lastEmailedAt?: Date | null;
 };
@@ -439,6 +440,19 @@ export function issueSaturday(d: Date): Date {
   return new Date(day.getTime() - back * DAY);
 }
 
+/** Readers who confirmed before this keep the numbers they've already been sent, counted from the week they signed up. */
+const FIRST_IS_ONE_SINCE = Date.UTC(2027, 0, 1);
+
+/**
+ * A reader's issue number: 1 for the week of their first email, then one more each Saturday. The first email goes out
+ * the morning after they confirm, so for someone who confirms on a Friday that is the Saturday edition.
+ */
+export function issueNumber(reader: { createdAt: Date; confirmedAt?: Date | null }, now: Date): number {
+  const confirmed = reader.confirmedAt;
+  const start = confirmed && confirmed.getTime() >= FIRST_IS_ONE_SINCE ? new Date(confirmed.getTime() + DAY) : reader.createdAt;
+  return Math.max(1, Math.round((issueSaturday(now).getTime() - issueSaturday(start).getTime()) / (7 * DAY)) + 1);
+}
+
 export function buildIssue(input: {
   reader: IssueReader;
   readerArtists: { artistKey: string; weight: number }[];
@@ -462,7 +476,7 @@ export function buildIssue(input: {
 }): Issue {
   const { reader, now } = input;
   const weekOf = issueSaturday(now);
-  const number = Math.round((weekOf.getTime() - issueSaturday(reader.createdAt).getTime()) / (7 * DAY)) + 1;
+  const number = issueNumber(reader, now);
 
   const byKey = new Map(input.artists.map((a) => [a.key, a]));
   const weight = new Map<string, number>();
