@@ -20,6 +20,7 @@ import { type Acclaim, albumAcclaim, HIGHLIGHTS_FROM, savedScores } from "@/lib/
 import {
   type AlbumPlays,
   type ArtistInfo,
+  albumImage,
   albumKey,
   artistInfo,
   artistTags,
@@ -69,7 +70,7 @@ export type Sources = {
   topAlbumsYear?: (user: string) => Promise<AlbumPlays[]>;
   artistAlbums: (name: string) => Promise<string[]>;
   acclaim: (artist: string, album: string) => Promise<Acclaim | null>;
-  /** An album's cover and Deezer page. Optional (Deezer). */
+  /** An album's cover and Deezer page, or an artist's photo and page when the title is empty. Optional (Deezer, then Last.fm for the cover). */
   cover?: (artist: string, title: string) => Promise<DeezerAlbum>;
   /** A new or upcoming release's cover by its MusicBrainz id, for those Deezer has no cover for. Optional (Cover Art Archive). */
   releaseCover?: (releaseGroupId: string) => Promise<string | null>;
@@ -124,7 +125,10 @@ export const liveSources: Sources = {
   // Deezer allows 50 requests every 5 seconds; a short pause keeps well under it.
   cover: async (artist, title) => {
     await sleep(150);
-    return deezerAlbum(artist, title);
+    const found = await deezerAlbum(artist, title);
+    // Last.fm failing must not lose the Deezer page.
+    if (!found.coverUrl && title.trim()) found.coverUrl = await albumImage(artist, title).catch(() => null);
+    return found;
   },
   releaseCover: (id) => releaseCover(id),
   spotify: (artist, title) => spotifyAlbum(artist, title),
@@ -769,9 +773,8 @@ export const EXTRA_BUDGET_MS = 240_000;
  * enough for reviews and covers to get a turn every night. Time a step doesn't use passes to the next one.
  */
 const EXTRA_SHARES = { releases: 0.65, reviews: 0.8, covers: 1 };
-/** When Deezer misses started falling back to the artist's page; older misses are looked up again. */
-// Misses saved by a run that started just before the artist-page fallback went live (22 Dec) are looked up again.
-const DEEZER_ARTIST_FALLBACK_FROM = new Date("2026-12-23T09:00:00Z");
+/** Covers missed before the plain Deezer search, Last.fm covers and artist photos went live are looked up again straight away. */
+const WIDER_COVER_SEARCH_FROM = new Date("2027-01-02T12:00:00Z");
 /** Releases found before this were matched on name alone, so they are looked up again. */
 const SAME_NAME_CHECK_FROM = new Date("2026-12-22T20:00:00Z");
 
@@ -947,18 +950,12 @@ export async function runExtra(
     );
     const before = new Map(known.map((c) => [c.key, c]));
     // New releases are looked up daily until they have both a cover and their own Deezer page.
-    // For the rest, found covers are kept. A Deezer page without a cover is retried after a month; no Deezer page at all (the
-    // link is still a search) after a week. Misses from before the artist-page fallback get one more look straight away.
+    // For the rest, found covers are kept and misses are retried after a week.
     const fresh = new Set(
       known
         .filter((c) => {
           if (newReleases.has(c.key)) return (c.coverUrl && c.deezerUrl?.includes("/album/")) || c.checkedAt > new Date(now.getTime() - DAY / 2);
-          return (
-            c.coverUrl ||
-            (c.deezerUrl
-              ? c.checkedAt > new Date(now.getTime() - 30 * DAY)
-              : c.checkedAt > new Date(now.getTime() - 7 * DAY) && c.checkedAt > DEEZER_ARTIST_FALLBACK_FROM)
-          );
+          return c.coverUrl || (c.checkedAt > new Date(now.getTime() - 7 * DAY) && c.checkedAt > WIDER_COVER_SEARCH_FROM);
         })
         .map((c) => c.key),
     );

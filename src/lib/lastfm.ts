@@ -165,3 +165,18 @@ export async function artistTopAlbums(name: string, f: Fetch = fetch): Promise<s
   const list: { name: string }[] = body.topalbums?.album ?? [];
   return list.map((a) => a.name).filter((n) => n && n !== "(null)");
 }
+
+/** Last.fm's picture of an album (300px), or null when it has none. Used when Deezer doesn't have the album. */
+export async function albumImage(artist: string, title: string, f: Fetch = fetch): Promise<string | null> {
+  try {
+    const body = await call({ method: "album.getinfo", artist, album: title, autocorrect: "1" }, f);
+    const images: { size: string; "#text": string }[] = body.album?.image ?? [];
+    const url = images.find((i) => i.size === "extralarge")?.["#text"];
+    return url?.startsWith("https://") && !url.includes(NO_IMAGE) ? url : null;
+  } catch (e) {
+    if (e instanceof LastfmError && e.code === 6) return null; // album not found
+    throw e;
+  }
+}
+/** The grey star Last.fm gives when it has no picture. */
+const NO_IMAGE = "2a96cbd8b46e442fc41c2b86b821562f";

@@ -15,6 +15,8 @@ export type RecItem = {
   /** Why it was picked. */
   why: RecText;
   cover?: string | null;
+  /** Describes the picture when it isn't the album's cover. */
+  coverAlt?: string;
   scores?: { source: string; text: string; url: string | null }[];
   wikiUrl?: string | null;
   deezerUrl: string;
@@ -132,6 +134,8 @@ function ifYouLike(issue: Issue): RecDraft {
       when: `${gigDay(p.date)} · ${p.venue}`,
       title: `If you like ${p.because}`,
       why: [],
+      cover: p.photo,
+      coverAlt: p.artist,
       deezerUrl: p.deezerUrl,
       spotifyUrl: p.spotifyUrl,
       gig: { id: p.gigId, link: p.link, soldOut: p.soldOut, going: p.going },

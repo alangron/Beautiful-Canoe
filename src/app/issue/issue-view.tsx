@@ -156,7 +156,7 @@ function RichText({ text }: { text: RecText }) {
 function RecommendationItem({ r, token }: { r: RecItem; token?: string }) {
   return (
     <li className="gap">
-      <Pic src={r.cover} alt={`${r.title} cover`} className="cover-art" />
+      <Pic src={r.cover} alt={r.coverAlt ?? `${r.title} cover`} className="cover-art" />
       <div className="who">
         {r.artist}
         {r.when && <time>{r.when}</time>}
