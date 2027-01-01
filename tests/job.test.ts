@@ -311,6 +311,25 @@ describe("daily job and issue", () => {
     expect(asked).not.toContain("Geese – Next One"); // found once, not asked again
   });
 
+  it("looks a missed cover up again after a week", async () => {
+    await addReader();
+    let coverUrl: string | null = null;
+    const asked: string[] = [];
+    const src: Sources = { ...fake, releases: async () => [], topAlbumsYear: async () => [{ artist: "Geese", title: "Getting Killed", plays: 90 }], cover: async (_, title) => (asked.push(title), { coverUrl, deezerUrl: "https://www.deezer.com/artist/1" }) };
+    await runDaily(db, src, NOW);
+    const start = new Date("2027-01-10T05:00:00Z");
+    const day = async (n: number) => {
+      asked.length = 0;
+      await runExtra(db, src, new Date(start.getTime() + n * 86400000));
+      return asked.includes("Haram"); // an old favourite, so the issue always shows it;
+    };
+    expect(await day(0)).toBe(true);
+    expect(await day(6)).toBe(false);
+    coverUrl = "https://c/found.jpg";
+    expect(await day(8)).toBe(true);
+    expect(await day(20)).toBe(false); // found covers are kept
+  });
+
   it("looks upcoming albums up daily until they have a cover and their own Deezer page", async () => {
     await addReader();
     const page = "https://www.deezer.com/artist/1";

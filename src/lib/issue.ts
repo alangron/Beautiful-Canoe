@@ -2,7 +2,7 @@ import { type City, cityByKey, matchCity } from "./cities";
 import type { Relative } from "./family";
 import { WIKI_SOURCE } from "./highlights";
 import { genreFor, isKidsOrXmas, isXmasHeadline, MORE_SECTION, readerSections } from "./genre";
-import { artistKey } from "./text";
+import { artistKey, isTrackingPixel } from "./text";
 import { ticketLink } from "./tickets";
 import { buildHomework, type Starter, type Homework } from "./homework";
 
@@ -88,6 +88,8 @@ export type LikePick = {
   going: boolean;
   deezerUrl: string;
   spotifyUrl: string;
+  /** A photo of the act. */
+  photo?: string | null;
 };
 /** "New to you": this week's artist the reader has never played, with an acclaimed album to start with. */
 export type NewToYou = {
@@ -361,7 +363,10 @@ export function attachCovers(issue: Issue, covers: Covers): Issue {
     gaps: issue.gaps.map(row),
     picks: issue.picks.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     rediscover: issue.rediscover.map(row),
-    likePicks: issue.likePicks.map((p) => ({ ...p, deezerUrl: covers.get(coverKey(p.artist, ""))?.deezerUrl ?? p.deezerUrl })),
+    likePicks: issue.likePicks.map((p) => {
+      const act = covers.get(coverKey(p.artist, ""));
+      return { ...p, deezerUrl: act?.deezerUrl ?? p.deezerUrl, photo: act?.coverUrl ?? null };
+    }),
     familyTree: issue.familyTree.map((p) => ({ ...p, album: { ...p.album, ...albumLinks(covers, p.artist, p.album.title) } })),
     homework: issue.homework.map((w) => ({
       ...w,
@@ -511,7 +516,8 @@ export function buildIssue(input: {
       source: art.source,
       date: art.publishedAt,
       summary: art.summary ?? null,
-      image: art.imageUrl ?? null,
+      // Stories saved before the feed reader skipped tracking pixels.
+      image: art.imageUrl && !isTrackingPixel(art.imageUrl) ? art.imageUrl : null,
     });
   }
   const merged = mergeSameStory(all);

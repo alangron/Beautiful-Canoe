@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cityByKey, matchCity } from "@/lib/cities";
 import { genreFor, isKidsOrXmas, readerSections } from "@/lib/genre";
 import { parseBandsintown } from "@/lib/gigs/bandsintown";
 import { matchSkiddle } from "@/lib/gigs/skiddle";
 import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
-import { mergeTopArtists } from "@/lib/lastfm";
+import { albumImage, mergeTopArtists } from "@/lib/lastfm";
 import { artistReleases, parseReleaseGroups } from "@/lib/musicbrainz";
 import { cleanSummary, makeMatcher } from "@/lib/news";
 import { ticketLink } from "@/lib/tickets";
@@ -290,6 +290,22 @@ describe("feedImage", () => {
     expect(feedImage({ contentEncoded: '<p><img src="https://x/c.jpg?a=1&amp;b=2"></p>' })).toBe("https://x/c.jpg?a=1&b=2");
     expect(feedImage({ enclosure: { url: "https://x/a.mp3", type: "audio/mpeg" } })).toBeNull();
     expect(feedImage({ contentEncoded: '<img src="http://insecure/x.jpg">' })).toBeNull();
+    const pixel = '<img src="https://media.npr.org/include/images/tracking/npr-rss-pixel.png?story=1">';
+    expect(feedImage({ contentEncoded: pixel })).toBeNull();
+    expect(feedImage({ contentEncoded: `${pixel}<img src="https://x/c.jpg">` })).toBe("https://x/c.jpg");
+  });
+});
+
+describe("albumImage", () => {
+  it("gives Last.fm's picture, but not its blank star or a missing album", async () => {
+    vi.stubEnv("LASTFM_API_KEY", "k");
+    const f = (body: unknown) => (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+    const album = (url: string) => ({ album: { image: [{ size: "small", "#text": "https://x/s.jpg" }, { size: "extralarge", "#text": url }] } });
+    expect(await albumImage("Ben UFO", "Fabriclive 67", f(album("https://x/300.jpg")))).toBe("https://x/300.jpg");
+    expect(await albumImage("Ben UFO", "Fabriclive 67", f(album("https://x/2a96cbd8b46e442fc41c2b86b821562f.png")))).toBeNull();
+    expect(await albumImage("Ben UFO", "Fabriclive 67", f(album("")))).toBeNull();
+    expect(await albumImage("Nobody", "Nothing", f({ error: 6, message: "Album not found" }))).toBeNull();
+    vi.unstubAllEnvs();
   });
 });
 
@@ -319,6 +335,25 @@ describe("deezerAlbum", () => {
     const id = "1cbb00435a17954b16fb3528fec7ec66";
     expect((await deezerAlbum("Geese", "Next One", f(id))).coverUrl).toBe(`https://cdn-images.dzcdn.net/images/cover/${id}/250x250-000000-80-0-0.jpg`);
     expect((await deezerAlbum("Geese", "Next One", f(""))).coverUrl).toBeNull();
+  });
+
+  it("finds albums Deezer's field search misses, and titles written a little differently", async () => {
+    const list = (artist: string, title: string) => [{ title, link: "https://www.deezer.com/album/5", cover_medium: "https://c/5.jpg", artist: { name: artist } }];
+    const only = (data: unknown[]) =>
+      (async (url: string) => new Response(JSON.stringify({ data: String(url).includes(encodeURIComponent('album:"')) ? [] : data }))) as unknown as typeof fetch;
+    const found = { coverUrl: "https://c/5.jpg", deezerUrl: "https://www.deezer.com/album/5" };
+    expect(await deezerAlbum("Chuck Ragan", "Gold Country", only(list("Chuck Ragan", "Gold Country")))).toEqual(found);
+    expect(await deezerAlbum("Little Simz", "Drop 7 EP", only(list("Little Simz", "Drop 7")))).toEqual(found);
+    expect(await deezerAlbum("Scallops Hotel", "nose of (y)\u200bour face", only(list("Scallops Hotel", "Nose Of Your Face")))).toEqual(found);
+    expect((await deezerAlbum("Little Simz", "Drop 7 EP", only(list("Little Simz", "Drop 6")))).coverUrl).toBeNull();
+    expect((await deezerAlbum("Chuck Ragan", "Gold Country", only(list("Someone Else", "Gold Country")))).coverUrl).toBeNull();
+  });
+
+  it("gives an act's photo when no album is asked for, but not Deezer's blank one", async () => {
+    const f = (picture_medium: string) =>
+      (async () => new Response(JSON.stringify({ data: [{ name: "The Orb", link: "https://www.deezer.com/artist/7", picture_medium }] }))) as unknown as typeof fetch;
+    expect(await deezerAlbum("The Orb", "", f("https://cdn/images/artist/ab/250x250.jpg"))).toEqual({ coverUrl: "https://cdn/images/artist/ab/250x250.jpg", deezerUrl: "https://www.deezer.com/artist/7" });
+    expect((await deezerAlbum("The Orb", "", f("https://cdn/images/artist//250x250.jpg"))).coverUrl).toBeNull();
   });
 
   it("falls back to the artist's own page when the album isn't on Deezer", async () => {

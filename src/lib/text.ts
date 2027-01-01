@@ -21,3 +21,8 @@ export function escapeRegExp(s: string): string {
 export function listOf(names: string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/** An invisible image some feeds (NPR) use to count readers, not a picture. */
+export function isTrackingPixel(url: string): boolean {
+  return /\/tracking\/|[/_-]pixel\.(gif|png|jpe?g)/i.test(url);
+}

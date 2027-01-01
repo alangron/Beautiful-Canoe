@@ -1,5 +1,5 @@
 import Parser from "rss-parser";
-import { escapeRegExp } from "./text";
+import { escapeRegExp, isTrackingPixel } from "./text";
 
 export type Feed = { name: string; url: string };
 
@@ -68,7 +68,7 @@ export function feedImage(i: RawItem): string | null {
     .filter((m) => m?.url && (!m.medium || m.medium === "image") && (!m.type || m.type.startsWith("image")));
   const pick = media.sort((a, b) => Number(b?.width ?? 0) - Number(a?.width ?? 0))[0]?.url;
   const enc = i.enclosure?.url && (!i.enclosure.type || i.enclosure.type.startsWith("image")) ? i.enclosure.url : undefined;
-  const img = (i.contentEncoded ?? i.content ?? "").match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
+  const img = [...(i.contentEncoded ?? i.content ?? "").matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1]).find((u) => !isTrackingPixel(u));
   const url = pick ?? enc ?? img;
   return url && /^https:\/\//.test(url) ? url.replace(/&amp;/g, "&") : null;
 }

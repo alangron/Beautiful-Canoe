@@ -32,6 +32,13 @@ describe("recommendations", () => {
     expect(recs[3].title).toBe("Sheffield picks");
   });
 
+  it("shows a photo of an 'If you like' act", () => {
+    const photo = "https://cdn.test/act.jpg";
+    const withPhoto = { ...full, likePicks: [{ ...like, photo }] };
+    expect(recommendations(withPhoto).at(-1)!.items[0]).toMatchObject({ cover: photo, coverAlt: "Modern Woman" });
+    expect(mail(withPhoto).html).toContain(photo);
+  });
+
   it("leaves the whole section out when there's nothing to recommend", () => {
     expect(recommendations(empty)).toEqual([]);
     expect(mail(empty).html).not.toContain("Recommendations");
