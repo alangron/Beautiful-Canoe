@@ -3,14 +3,15 @@
  * "the war on drugs" all match.
  */
 export function artistKey(name: string): string {
-  return name
+  const plain = name
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/&/g, " and ")
-    .replace(/^the\s+/, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+    .replace(/^the\s+/, "");
+  const key = plain.replace(/[^a-z0-9]+/g, " ").trim();
+  // A name with no Latin letters (米津玄師) keeps its own, or it would have no key and the artist would be dropped.
+  return key || plain.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 export function escapeRegExp(s: string): string {

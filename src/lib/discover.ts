@@ -13,6 +13,8 @@ export const DISCOVER_TOP_ARTISTS = 100;
 export const DISCOVER_MIN_MATCH = 0.1;
 /** Only the best DISCOVER_SHORTLIST candidates have their plays and listeners looked up. */
 export const DISCOVER_SHORTLIST = 80;
+/** A reader who has played all of those gets a second look, down to this many. */
+export const DISCOVER_DEEPER = 300;
 /** Artists with more Last.fm listeners than this are marked down: the reader has probably heard of them. */
 export const DISCOVER_POPULAR = 500_000;
 
@@ -70,19 +72,21 @@ export function jointActs(name: string): string[] {
  * The week's pick. Only candidates with a well-reviewed album count, so there is always an obvious place to start.
  * `info` gives a candidate's Last.fm listeners, tags and the reader's exact plays; one it can't find is passed over.
  * Only an artist with no plays at all will do, and for a joint credit, none of its acts may have been played either.
+ * `range` is the part of the shortlist to look through.
  */
 export async function chooseDiscovery(opts: {
   candidates: Candidate[];
   albums: IssueAlbum[];
   hideKids: boolean;
   info: (name: string) => Promise<ArtistInfo | null>;
+  range?: [from: number, to: number];
 }): Promise<Discovery | null> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
   const shortlist = opts.candidates
     .map((c) => ({ c, album: startingAlbum(byArtist.get(c.key) ?? []) }))
     .filter((x): x is { c: Candidate; album: IssueAlbum } => !!x.album)
-    .slice(0, DISCOVER_SHORTLIST);
+    .slice(...(opts.range ?? [0, DISCOVER_SHORTLIST]));
   let best: { score: number; pick: Discovery } | null = null;
   for (const { c, album } of shortlist) {
     // Already beaten: listener numbers can only lower a score, and the rest of the list scores no higher.

@@ -160,6 +160,18 @@ describe("discover job", () => {
     expect((await loadIssue(db, "tok", third))!.newToYou).toBeNull();
   });
 
+  it("looks further down when the reader has played everyone on the shortlist", async () => {
+    const names = Array.from({ length: 100 }, (_, i) => `Act ${i}`);
+    await db.insert(schema.albums).values(names.map((n) => ({ key: `${n.toLowerCase()}|debut`, artistKey: n.toLowerCase(), title: "Debut", studio: true, acclaimed: true, scores: [{ source: "Pitchfork", text: "8.5/10", url: null }] })));
+    const fan = {
+      ...src,
+      similar: async (name: string) => (name === "Geese" ? names.map((n, i) => ({ name: n, match: 1 - i / 200 })) : []),
+      artistInfo: async (n: string) => ({ listeners: 1000, tags: [], plays: n === "Act 90" ? 0 : 7 }),
+    } as unknown as Sources;
+    expect(await runDiscover(db, fan, NOW)).toMatchObject({ picked: 1, noPick: 0, errors: [] });
+    expect((await loadIssue(db, "tok", NOW))!.newToYou?.artist).toBe("Act 90");
+  });
+
   it("hides and replaces a pick made when a few plays were allowed", async () => {
     const [r] = await db.select().from(schema.readers);
     await db.insert(schema.readerDiscoveries).values({

@@ -1,11 +1,12 @@
-import { asc, and, eq, isNotNull } from "drizzle-orm";
+import { asc, and, eq, isNotNull, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { renderIssueEmail } from "@/lib/issue-email";
+import { REDISCOVER_MIN_PLAYS } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
 import { recommendations } from "@/lib/recommendations";
 import type { AnyDb } from "./weekly";
 
-const { readers } = schema;
+const { readers, readerAlbums, readerArtists, albums } = schema;
 
 /** Gmail cuts an email off beyond about this size. */
 const GMAIL_KB = 102;
@@ -18,7 +19,7 @@ const GMAIL_KB = 102;
 export async function runCheck(db: AnyDb, now = new Date()) {
   const report = { issues: [] as Record<string, unknown>[], toSend: 0, problems: [] as string[], errors: [] as string[] };
   const list = await db
-    .select({ token: readers.token, lastEmailedAt: readers.lastEmailedAt })
+    .select({ id: readers.id, token: readers.token, lastEmailedAt: readers.lastEmailedAt })
     .from(readers)
     .where(and(isNotNull(readers.confirmedAt), eq(readers.weeklyEmail, true)))
     .orderBy(asc(readers.confirmedAt));
@@ -32,6 +33,19 @@ export async function runCheck(db: AnyDb, now = new Date()) {
       const headlines = issue.sections.reduce((sum, s) => sum + s.items.length, issue.lead ? 1 : 0);
       const gigs = issue.justAnnounced.length + issue.comingUp.length;
       const kb = Math.round(Buffer.byteLength(mail.html) / 1024);
+      // Why Gaps or Loved, lately untouched might be short: a light listener, or reviews still waiting to be looked up.
+      const [played] = await db
+        .select({
+          loved: sql<number>`count(*) filter (where ${readerAlbums.plays} >= ${REDISCOVER_MIN_PLAYS})::int`,
+          thisYear: sql<number>`count(*) filter (where ${readerAlbums.recentPlays} > 0)::int`,
+        })
+        .from(readerAlbums)
+        .where(eq(readerAlbums.readerId, r.id));
+      const [waiting] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(albums)
+        .innerJoin(readerArtists, eq(readerArtists.artistKey, albums.artistKey))
+        .where(and(eq(readerArtists.readerId, r.id), sql`${albums.checkedAt} is null`));
       report.issues.push({
         n,
         first: !r.lastEmailedAt,
@@ -42,6 +56,7 @@ export async function runCheck(db: AnyDb, now = new Date()) {
         watch: issue.watch.length,
         gigs,
         recs,
+        albums: { ...played, unreviewed: waiting.n },
         kb,
       });
       if (issue.progress.building) report.problems.push(`${n}: still being built, so it won't be sent yet`);

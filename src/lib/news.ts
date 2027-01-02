@@ -133,22 +133,57 @@ export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Pro
 
 export type ArtistName = { key: string; name: string };
 
+/** Words outlets capitalise or not as their style goes ("Queens of the Stone Age", "Queens Of The Stone Age"). */
+const SMALL = new Set("a an the of on in to for at by from with or".split(" "));
+
+/** Accents and curly quotes differ between outlets and Last.fm, so neither counts. */
+const fold = (t: string) =>
+  t
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"');
+
+const anyCase = (t: string) =>
+  [...t].map((c) => (c.toLowerCase() !== c.toUpperCase() ? `[${c.toLowerCase()}${c.toUpperCase()}]` : escapeRegExp(c))).join("");
+
+/** The ways an outlet may write an artist's name, as a regular expression. */
+function namePattern(name: string): string {
+  const words = fold(name).trim().split(/\s+/);
+  const wordPattern = (w: string, i: number) => {
+    if (/^(&|\+|and)$/i.test(w)) return "(?:&|\\+|[aA][nN][dD])";
+    if (i > 0 && SMALL.has(w.toLowerCase())) return anyCase(w);
+    const first = [...w][0];
+    // One-word names written in capitals (CAN, HEALTH) or short ones in lower case are often ordinary words: exact only.
+    if (words.length === 1 && (w === w.toUpperCase() || (first === first.toLowerCase() && w.length < 6))) return escapeRegExp(w);
+    // A capital stays a capital, so "Wednesday" isn't found in "out on wednesday".
+    const start = first === first.toLowerCase() ? anyCase(first) : escapeRegExp(first);
+    return start + anyCase(w.slice(first.length));
+  };
+  const parts = words.map(wordPattern);
+  // "Smashing Pumpkins" for The Smashing Pumpkins, but never "National" for The National.
+  if (words.length > 2 && /^the$/i.test(words[0])) return `(?:${parts[0]}\\s+)?${parts.slice(1).join("\\s+")}`;
+  return parts.join("\\s+");
+}
+
 /**
- * Build a matcher that finds which artists a headline mentions.
- * Matching is case-sensitive on whole words, because headlines capitalise
- * names: "Wednesday Announce Tour" matches the band, "out on wednesday" does
- * not. Very short names (under 3 letters) are skipped to avoid noise.
+ * Build a matcher that finds which artists a headline mentions, allowing for
+ * how outlets style names (see namePattern). Matching is on whole words and
+ * minds capitals, because headlines capitalise names: "Wednesday Announce
+ * Tour" matches the band, "out on wednesday" does not. Very short names
+ * (under 3 letters) are skipped to avoid noise.
  */
 export function makeMatcher(names: ArtistName[]) {
   const patterns = names
-    .filter((a) => a.name.replace(/\W/g, "").length >= 3)
+    .filter((a) => a.name.replace(/[^\p{L}\p{N}]/gu, "").length >= 3)
     .map((a) => ({
       key: a.key,
-      re: new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(a.name)}($|[^\\p{L}\\p{N}])`, "u"),
+      re: new RegExp(`(^|[^\\p{L}\\p{N}])${namePattern(a.name)}($|[^\\p{L}\\p{N}])`, "u"),
     }));
   return (title: string): string[] => {
+    const text = fold(title);
     const hits = new Set<string>();
-    for (const p of patterns) if (p.re.test(title)) hits.add(p.key);
+    for (const p of patterns) if (p.re.test(text)) hits.add(p.key);
     return [...hits];
   };
 }

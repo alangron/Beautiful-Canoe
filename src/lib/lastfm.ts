@@ -121,6 +121,17 @@ export function albumKey(artist: string, title: string): string {
   return `${artistKey(artist)}|${artistKey(t)}`;
 }
 
+/** The title an album's own page goes by: "The Wall (Remastered)" and "Smash - 2008 Remaster" without the edition. */
+export function plainAlbum(title: string): string {
+  const edition = "deluxe|edition|remaster|expanded|anniversary|bonus|version|explicit";
+  return (
+    title
+      .replace(new RegExp(`\\s*[([][^)\\]]*(?:${edition})[^)\\]]*[)\\]]`, "gi"), "")
+      .replace(new RegExp(`\\s+-\\s+[^-]*(?:${edition})[^-]*$`, "i"), "")
+      .trim() || title
+  );
+}
+
 /** A reader's album play counts, all time, the last 12 months or the last 3 (up to 1,000 albums). */
 export async function userTopAlbums(
   user: string,

@@ -304,6 +304,9 @@ export const GAP_TOP_ARTISTS = 40;
 export const GAP_MIN_TOP_PLAYS = 30;
 /** Loved, lately untouched: albums with at least REDISCOVER_MIN_PLAYS plays all time and at most REDISCOVER_MAX_RECENT in the past year. */
 export const REDISCOVER_MIN_PLAYS = 50;
+/** Lighter listeners, with too few albums over those bars to fill the section, get these instead. */
+export const REDISCOVER_LIGHT_PLAYS = 25;
+export const GAP_LIGHT_TOP_PLAYS = 15;
 export const REDISCOVER_MAX_RECENT = 2;
 export const REDISCOVER_COUNT = 3;
 /** The favourites REDISCOVER_COUNT are taken from in turn, so the section changes each week. */
@@ -406,18 +409,21 @@ export function findGaps(opts: {
     byArtist.set(ra.artistKey, list);
   }
   const plays = new Map(opts.readerAlbums.map((r) => [r.albumKey, r.plays]));
-  const candidates: Gap[] = [];
+  const heavy: Gap[] = [];
+  const light: Gap[] = [];
   for (const key of opts.rankedArtistKeys.slice(0, GAP_TOP_ARTISTS)) {
     const fav = (byArtist.get(key) ?? []).sort((a, b) => b.plays - a.plays)[0];
-    if (!fav || fav.plays < GAP_MIN_TOP_PLAYS) continue;
+    if (!fav || fav.plays < GAP_LIGHT_TOP_PLAYS) continue;
+    const isLight = fav.plays < GAP_MIN_TOP_PLAYS;
     const gap = opts.albums
       .filter((a) => a.artistKey === key && a.acclaimed && a.studio !== false && a.key !== fav.albumKey && !notAnAlbum(a.title))
       .map((a) => ({ a, n: plays.get(a.key) ?? 0 }))
-      .filter(({ n }) => n < 15 || n < fav.plays * 0.1)
+      // Under 15 plays means little next to a favourite with 20.
+      .filter(({ n }) => (!isLight && n < 15) || n < fav.plays * 0.1)
       .sort((x, y) => x.n - y.n || (y.a.year ?? 0) - (x.a.year ?? 0))[0];
     if (!gap) continue;
     const artist = opts.nameOf(key);
-    candidates.push({
+    (isLight ? light : heavy).push({
       artist,
       title: gap.a.title,
       year: gap.a.year,
@@ -428,7 +434,7 @@ export function findGaps(opts: {
       ...albumLinks(opts.covers, artist, gap.a.title),
     });
   }
-  return rotate(candidates, GAPS_PER_ISSUE, opts.number);
+  return rotate(heavy.length >= GAPS_PER_ISSUE ? heavy : [...heavy, ...light], GAPS_PER_ISSUE, opts.number);
 }
 
 /** The next `count` items for this issue number, going round the list so each week's differ. */
@@ -771,7 +777,7 @@ export function findRediscover(
   const seenArtist = new Set<string>();
   const out: Rediscover[] = [];
   for (const r of [...readerAlbums].sort((a, b) => b.plays - a.plays)) {
-    if (r.plays < REDISCOVER_MIN_PLAYS) break;
+    if (r.plays < (out.length < REDISCOVER_COUNT ? REDISCOVER_LIGHT_PLAYS : REDISCOVER_MIN_PLAYS)) break;
     if ((r.recentPlays ?? 0) > REDISCOVER_MAX_RECENT || seenArtist.has(r.artistKey) || notAnAlbum(r.title)) continue;
     const a = artists.get(r.artistKey);
     const name = r.artistName ?? a?.name;

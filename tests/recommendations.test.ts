@@ -66,6 +66,20 @@ describe("weekly rotation", () => {
     expect([week(1), week(2), week(3)]).toEqual([["a0", "a1", "a2"], ["a3", "a4", "a5"], ["a6", "a0", "a1"]]);
   });
 
+  it("lowers the bar for a light listener only as far as it takes to fill the section", () => {
+    const row = (n: string, plays: number, recentPlays = 0) => ({ albumKey: `${n}|fav`, artistKey: n, artistName: n, title: "Fav", plays, recentPlays });
+    const loved = (...rows: ReturnType<typeof row>[]) => findRediscover([...rows, row("now", 5, 5)], true, new Map(), 1).map((r) => r.artist);
+    expect(loved(row("a", 60), row("b", 30), row("c", 20))).toEqual(["a", "b"]);
+    expect(loved(row("a", 60), row("b", 55), row("c", 51), row("d", 30))).toEqual(["a", "b", "c"]);
+    const gaps = (fav: number, heard: number) =>
+      findGaps({
+        number: 1, rankedArtistKeys: ["a"], nameOf: (k) => k,
+        readerAlbums: [row("a", fav), { albumKey: "a|gap", artistKey: "a", title: "Gap", plays: heard }],
+        albums: [{ key: "a|gap", artistKey: "a", title: "Gap", year: 2020, studio: true, acclaimed: true, scores: [], wikiUrl: null }],
+      }).length;
+    expect([gaps(20, 1), gaps(20, 8), gaps(10, 0), gaps(50, 8)]).toEqual([1, 0, 0, 1]);
+  });
+
   it("does the same for gaps", () => {
     const gaps = (number: number) =>
       findGaps({
