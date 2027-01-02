@@ -16,7 +16,7 @@ import { nearCity } from "@/lib/near-city";
 import { inParallel } from "@/lib/pace";
 import { isKidsOrXmas } from "@/lib/genre";
 import { type FoundGig, gigId } from "@/lib/gigs/types";
-import { type Acclaim, albumAcclaim, HIGHLIGHTS_FROM, savedScores } from "@/lib/acclaim";
+import { type Acclaim, albumAcclaim, EDITIONS_FROM, HIGHLIGHTS_FROM, savedScores } from "@/lib/acclaim";
 import {
   type AlbumPlays,
   type ArtistInfo,
@@ -50,7 +50,8 @@ export type Sources = {
   /** Best first, with spares beyond READER_ARTISTS. */
   topArtists: (user: string) => Promise<WeightedArtist[]>;
   tags: (name: string) => Promise<string[]>;
-  feeds: () => Promise<FeedItem[]>;
+  /** Everything in the feeds. `failed` is told the name of each feed that couldn't be read. */
+  feeds: (failed?: (feed: string) => void) => Promise<FeedItem[]>;
   gigs: (name: string) => Promise<FoundGig[]>;
   /** Gigs in one city between two dates for any of the given artists (key → name). Optional: city-wide sources. */
   cityGigs?: (
@@ -99,12 +100,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const liveSources: Sources = {
   topArtists: (user) => readerTopArtists(user),
   tags: (name) => artistTags(name),
-  feeds: async () => {
-    const results = await Promise.allSettled([
-      ...FEEDS.map((f) => readFeed(f, "news")),
-      ...VIDEO_FEEDS.map((f) => readFeed(f, "video")),
-    ]);
-    return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  feeds: async (failed) => {
+    const feeds = [...FEEDS.map((f) => ({ f, kind: "news" as const })), ...VIDEO_FEEDS.map((f) => ({ f, kind: "video" as const }))];
+    const results = await Promise.allSettled(feeds.map(({ f, kind }) => readFeed(f, kind)));
+    return results.flatMap((r, i) => {
+      if (r.status === "fulfilled") return r.value;
+      failed?.(`${feeds[i].f.name}: ${String((r.reason as Error)?.message ?? r.reason).slice(0, 80)}`);
+      return [];
+    });
   },
   gigs: (name) => bandsintownGigs(name).catch(() => []),
   yearCityGigs: process.env.TICKETMASTER_API_KEY ? (city, from, to) => ticketmasterCityGigs(city, from, to) : undefined,
@@ -219,9 +222,16 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
     if (cur) cur.plays += a.plays;
     else plays.set(key, { albumKey: key, artistKey: key.split("|")[0], artistName: a.artist, title: a.title, plays: a.plays, recentPlays: 0 });
   }
-  // Last 12 months, for "Loved, lately untouched". A failure here only costs that section.
-  const recent = src.topAlbumsYear ? await src.topAlbumsYear(lastfmUser).catch(() => []) : [];
-  for (const a of recent) {
+  // Last 12 months, for "Loved, lately untouched". If Last.fm won't say, last week's numbers stand and the import runs again tomorrow.
+  const recent = src.topAlbumsYear ? await src.topAlbumsYear(lastfmUser).catch(() => null) : [];
+  if (!recent) {
+    const before = await db.select({ key: readerAlbums.albumKey, n: readerAlbums.recentPlays }).from(readerAlbums).where(eq(readerAlbums.readerId, readerId));
+    for (const b of before) {
+      const cur = plays.get(b.key);
+      if (cur) cur.recentPlays = b.n;
+    }
+  }
+  for (const a of recent ?? []) {
     const cur = plays.get(albumKey(a.artist, a.title));
     if (cur) cur.recentPlays += a.plays;
   }
@@ -229,7 +239,7 @@ export async function importReaderArtists(db: AnyDb, src: Sources, readerId: str
   const rows = [...plays.values()].map((p) => ({ readerId, ...p }));
   for (let i = 0; i < rows.length; i += 500) await db.insert(readerAlbums).values(rows.slice(i, i + 500));
 
-  await db.update(readers).set({ artistsImportedAt: new Date() }).where(eq(readers.id, readerId));
+  await db.update(readers).set({ artistsImportedAt: new Date(Date.now() - (recent ? 0 : 6.5 * DAY)) }).where(eq(readers.id, readerId));
   return count;
 }
 
@@ -270,6 +280,8 @@ export async function runDaily(
     videos: 0,
     feedItems: 0,
     feedVideos: 0,
+    feedVideosRecent: 0,
+    feedsFailed: [] as string[],
     gigArtists: 0,
     cities: 0,
     gigs: 0,
@@ -353,7 +365,7 @@ export async function runDaily(
     .from(artists)
     .where(inArray(artists.key, everyFollowed));
   const match = makeMatcher(known);
-  const items = await src.feeds();
+  const items = await src.feeds((feed) => report.feedsFailed.push(feed));
 
   // Album reviews in the news feeds (Pitchfork, The Line of Best Fit) go into the review archive too.
   // Their headlines are free-form ("X strikes a balancing act on Y"), so a review counts only when it
@@ -387,6 +399,8 @@ export async function runDaily(
   report.feedItems = items.filter((i) => i.kind !== "video").length;
   report.feedVideos = items.filter((i) => i.kind === "video").length;
   const since = now.getTime() - 14 * DAY;
+  // Channels go quiet over Christmas: old videos still fill their feeds but are too old to show.
+  report.feedVideosRecent = items.filter((i) => i.kind === "video" && i.publishedAt.getTime() >= since).length;
   for (const item of items) {
     if (item.publishedAt.getTime() < since) continue;
     const keys = match(item.title);
@@ -757,11 +771,11 @@ export async function runAlbums(
     .where(
       and(
         readerId ? inArray(albums.artistKey, mine) : await trackedArtists(db, albums.artistKey, now),
-        or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)), beforeHighlights),
+        or(isNull(albums.checkedAt), lt(albums.checkedAt, new Date(now.getTime() - 180 * DAY)), beforeHighlights, missedEdition),
       ),
     )
-    // Never checked first, then the most-played artists.
-    .orderBy(sql`(${albums.checkedAt} is null) desc`, byPlays, sql`${albums.checkedAt} asc`)
+    // Never properly checked first, then the most-played artists.
+    .orderBy(sql`(${albums.checkedAt} is null or ${missedEdition}) desc`, byPlays, sql`${albums.checkedAt} asc`)
     .limit(Math.max(0, limits.albumChecks - first.checked - first.errors.length));
   let streak = 0;
   const checked = await inParallel(unchecked, LOOKUPS, () => timeUp(1) || streak >= REFUSALS, async (al) => {
@@ -784,6 +798,13 @@ const REFUSALS = 5;
 
 /** Acclaimed albums saved before their Wikipedia page's highlights were read. */
 const beforeHighlights = and(eq(albums.acclaimed, true), isNotNull(albums.wikiUrl), lt(albums.checkedAt, HIGHLIGHTS_FROM));
+
+/** Later editions of albums, looked up before editions were left out of the search (see EDITIONS_FROM). */
+const missedEdition = and(
+  lt(albums.checkedAt, EDITIONS_FROM),
+  isNull(albums.wikiUrl),
+  sql`${albums.title} ~* '(deluxe|edition|remaster|expanded|anniversary|bonus|version|explicit)'`,
+);
 
 /** Looks an album's reviews up and saves them. With `keep`, reviews already saved stay when its page isn't found this time. */
 async function checkAlbum(db: AnyDb, src: Sources, al: { key: string; title: string; artist: string }, now: Date, keep = false) {

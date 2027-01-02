@@ -85,6 +85,8 @@ describe("finding an album's page", () => {
   it("reads the best match by this artist from one request", async () => {
     const f = wiki([page("Capacity (Big Thief album)", 2, "[[Big Thief]]"), page("Capacity (Someone album)", 1, "Someone"), page("Big Thief", 3, "Big Thief")]);
     expect(await albumAcclaim("Big Thief", "Capacity", f)).toMatchObject({ wikiTitle: "Capacity (Big Thief album)", acclaimed: true, year: 2017 });
+    for (const title of ["Capacity (Deluxe Edition)", "Capacity [2019 Remaster]", "Capacity - Remastered Edition"])
+      expect(await albumAcclaim("Big Thief", title, f)).toMatchObject({ acclaimed: true });
   });
 
   it("finds nothing when no page matches", async () => {

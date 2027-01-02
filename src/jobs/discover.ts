@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { chooseDiscovery, DISCOVER_TOP_ARTISTS, rankCandidates } from "@/lib/discover";
+import { chooseDiscovery, DISCOVER_DEEPER, DISCOVER_SHORTLIST, DISCOVER_TOP_ARTISTS, type Discovery, rankCandidates } from "@/lib/discover";
 import { isKidsOrXmas } from "@/lib/genre";
 import { issueSaturday, LIKE_TOP_ARTISTS } from "@/lib/issue";
 import { acclaimedAlbums } from "@/lib/load-issue";
@@ -15,8 +15,6 @@ const DAY = 86_400_000;
 export const SIMILAR_TOP_ARTISTS = Math.max(LIKE_TOP_ARTISTS, DISCOVER_TOP_ARTISTS);
 /** Similar-artist lookups per run. */
 export const SIMILAR_LIMIT = 300;
-/** Reviews are looked up for this many of a reader's best candidates. */
-const REVIEWED_CANDIDATES = 400;
 /** The job may run for 300 s (route maxDuration); leave room to log its report. */
 export const DISCOVER_BUDGET_MS = 240_000;
 
@@ -91,6 +89,18 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
     .select({ id: readers.id, user: readers.lastfmUser, hideKids: readers.hideKids })
     .from(readers)
     .where(and(isNotNull(readers.confirmedAt), sql`${readers.id} not in ${hasPick}`));
+  const savePick = async (readerId: string, pick: Discovery) => {
+    const { title, year, scores, wikiUrl } = pick.album;
+    const row = { artistKey: pick.artistKey, artist: pick.artist, because: pick.because, plays: 0, album: { title, year, scores, wikiUrl } };
+    await db
+      .insert(readerDiscoveries)
+      .values({ readerId, week, ...row })
+      .onConflictDoUpdate({ target: [readerDiscoveries.readerId, readerDiscoveries.week], set: row });
+    report.picked++;
+    report.errors.push(...(await finishPick(db, src, pick.artist, title, now)));
+  };
+  // Readers who have played everyone on their shortlist: looked at further once everyone else has a pick.
+  const deeper: { id: string; choose: () => Promise<Discovery | null> }[] = [];
   for (const r of waiting) {
     if (spent(1)) {
       report.errors.push("stopped at new to you: out of time, the rest carries over to tomorrow");
@@ -116,25 +126,31 @@ export async function runDiscover(db: AnyDb, src: Sources = liveSources, now = n
           return a && !(r.hideKids && isKidsOrXmas(a.name, a.tags)) ? [{ name: a.name, weight: m.weight, similar: a.similar }] : [];
         }),
         exclude: new Set([...mine.map((m) => m.artistKey), ...played.map((p) => p.key), ...past.map((p) => p.key)]),
-      }).slice(0, REVIEWED_CANDIDATES);
-      const pick = await chooseDiscovery({
+      });
+      const opts = {
         candidates,
         albums: await acclaimedAlbums(db, candidates.map((c) => c.key)),
         hideKids: r.hideKids,
-        info: (name) => artistInfo(name, r.user),
-      });
-      if (!pick) {
-        report.noPick++;
-        continue;
-      }
-      const { title, year, scores, wikiUrl } = pick.album;
-      const row = { artistKey: pick.artistKey, artist: pick.artist, because: pick.because, plays: 0, album: { title, year, scores, wikiUrl } };
-      await db
-        .insert(readerDiscoveries)
-        .values({ readerId: r.id, week, ...row })
-        .onConflictDoUpdate({ target: [readerDiscoveries.readerId, readerDiscoveries.week], set: row });
-      report.picked++;
-      report.errors.push(...(await finishPick(db, src, pick.artist, title, now)));
+        info: (name: string) => artistInfo(name, r.user),
+      };
+      const pick = await chooseDiscovery(opts);
+      if (pick) await savePick(r.id, pick);
+      else deeper.push({ id: r.id, choose: () => chooseDiscovery({ ...opts, range: [DISCOVER_SHORTLIST, DISCOVER_DEEPER] }) });
+    } catch (e) {
+      report.errors.push(`new to you ${r.id}: ${(e as Error).message}`);
+    }
+  }
+
+  for (const r of deeper) {
+    // One look can take over a minute, and the job is cut off 60 s after its budget ends.
+    if (spent(0.75)) {
+      report.noPick++;
+      continue;
+    }
+    try {
+      const pick = await r.choose();
+      if (pick) await savePick(r.id, pick);
+      else report.noPick++;
     } catch (e) {
       report.errors.push(`new to you ${r.id}: ${(e as Error).message}`);
     }

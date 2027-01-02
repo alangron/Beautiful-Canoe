@@ -500,6 +500,13 @@ describe("daily job and issue", () => {
     await runDaily(db, withYear, NOW);
     const issue = (await loadIssue(db, "tok", NOW))!;
     expect(issue.rediscover.map((r) => [r.artist, r.title, r.plays, r.recentPlays])).toEqual([["Armand Hammer", "Haram", 50, 0]]);
+
+    // Last.fm failing one week keeps the section, and the import is tried again the next day.
+    await db.update(schema.readers).set({ artistsImportedAt: null });
+    await runDaily(db, { ...fake, topAlbumsYear: async () => { throw new Error("down"); } }, NOW);
+    expect((await loadIssue(db, "tok", NOW))!.rediscover).toHaveLength(1);
+    const [r] = await db.select().from(schema.readers);
+    expect(Date.now() - r.artistsImportedAt!.getTime()).toBeGreaterThan(6 * 86_400_000);
   });
 
   it("emails each subscribed reader once a week, with an unsubscribe link", async () => {

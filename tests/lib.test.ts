@@ -15,6 +15,11 @@ describe("artistKey", () => {
     expect(artistKey("Björk")).toBe("bjork");
     expect(artistKey("King Gizzard & The Lizard Wizard")).toBe("king gizzard and the lizard wizard");
   });
+  it("keeps names with no Latin letters, so those artists aren't dropped", () => {
+    expect(artistKey("米津玄師")).toBe("米津玄師");
+    expect(artistKey("아이유 (IU)")).toBe("iu"); // as before
+    expect(artistKey("!!!")).toBe("");
+  });
 });
 
 describe("mergeTopArtists", () => {
@@ -53,6 +58,19 @@ describe("makeMatcher", () => {
     expect(match("New album out on wednesday")).toEqual([]);
     expect(match("Geeseville festival")).toEqual([]);
     expect(match("JID and Geese share a stage").sort()).toEqual(["geese", "jid"]);
+  });
+  it("finds a name however the outlet styles it", () => {
+    const styled = makeMatcher(
+      ["Queens of the Stone Age", "The Smashing Pumpkins", "Nick Cave & the Bad Seeds", "Guns N' Roses", "Beyoncé", "Tyler, The Creator", "MF DOOM", "boygenius", "The National", "CAN", "米津玄師"].map((name) => ({ key: name, name })),
+    );
+    expect(styled("Queens Of The Stone Age Share New Song")).toEqual(["Queens of the Stone Age"]);
+    expect(styled("Smashing Pumpkins Play New Year’s Rockin’ Eve")).toEqual(["The Smashing Pumpkins"]);
+    expect(styled("Nick Cave and The Bad Seeds - Full Performance (Live on KEXP)")).toEqual(["Nick Cave & the Bad Seeds"]);
+    expect(styled("Guns N’ Roses, Beyonce and Tyler, the Creator to headline").sort()).toEqual(["Beyoncé", "Guns N' Roses", "Tyler, The Creator"]);
+    expect(styled("MF Doom and Boygenius covered").sort()).toEqual(["MF DOOM", "boygenius"]);
+    expect(styled("米津玄師 announces tour")).toEqual(["米津玄師"]);
+    // Ordinary words that are also names.
+    expect(styled("A National Tour You Can See")).toEqual([]);
   });
   it("skips names shorter than 3 letters", () => {
     expect(match("AB returns")).toEqual([]);

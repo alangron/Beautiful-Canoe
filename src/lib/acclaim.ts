@@ -1,5 +1,6 @@
 import { albumHighlights, WIKI_SOURCE } from "./highlights";
 import { spacer } from "./pace";
+import { plainAlbum } from "./lastfm";
 import { artistKey } from "./text";
 
 /**
@@ -171,6 +172,9 @@ export function parseAlbumPage(title: string, wikitext: string, artist: string):
 /** When highlights took their current form; acclaimed albums checked before this are looked up again, once. */
 export const HIGHLIGHTS_FROM = new Date("2026-12-24T13:00:00Z");
 
+/** Albums listed as a later edition ("The Wall (Remastered)") and looked up before this were never found: look again, once. */
+export const EDITIONS_FROM = new Date("2027-01-02T12:00:00Z");
+
 /** The scores as saved with an album: source, text and link, plus one Wikipedia line when it has highlights. */
 export function savedScores(found: Acclaim | null): { source: string; text: string; url: string | null }[] {
   if (!found) return [];
@@ -185,7 +189,9 @@ export function savedScores(found: Acclaim | null): { source: string; text: stri
 const paced = spacer(320);
 
 /** Look an album up on Wikipedia. Returns null if no matching album page is found. */
-export async function albumAcclaim(artist: string, album: string, f: typeof fetch = fetch): Promise<Acclaim | null> {
+export async function albumAcclaim(artist: string, title: string, f: typeof fetch = fetch): Promise<Acclaim | null> {
+  // Last.fm often lists an album as a later edition; its page is under the plain title.
+  const album = plainAlbum(title);
   // The search and the pages it finds in one request, to get the most out of the limit.
   const url = new URL(API);
   const params = {
