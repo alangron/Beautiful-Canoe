@@ -3,14 +3,14 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import { bandsintownGigs } from "@/lib/gigs/bandsintown";
 import { matchSkiddle, skiddleCityEvents } from "@/lib/gigs/skiddle";
-import { JAMBASE_MAX_PAGES, jambaseAllowance, jambaseCityEvents, jambaseQuota, matchJamBase } from "@/lib/gigs/jambase";
+import { JAMBASE_DAYS, JAMBASE_MAX_PAGES, jambaseAllowance, jambaseCityEvents, jambaseQuota, matchJamBase } from "@/lib/gigs/jambase";
 import { type DeezerAlbum, deezerAlbum, type DeezerStarter, deezerStarters } from "@/lib/deezer";
 import { releaseCover } from "@/lib/cover-art";
 import { coverKey, shownAlbums } from "@/lib/issue";
 import { loadIssue } from "@/lib/load-issue";
 import { deleteUnconfirmed } from "@/lib/confirm";
 import { artistKey } from "@/lib/text";
-import { ticketmasterGigs } from "@/lib/gigs/ticketmaster";
+import { ticketmasterCityGigs } from "@/lib/gigs/ticketmaster";
 import { type City, cityByKey } from "@/lib/cities";
 import { nearCity } from "@/lib/near-city";
 import { inParallel } from "@/lib/pace";
@@ -37,7 +37,7 @@ import { FEEDS, type FeedItem, makeMatcher, readFeed, VIDEO_FEEDS } from "@/lib/
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyDb = PgDatabase<PgQueryResultHKT, typeof schema, any>;
-const { readers, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, citySearches, covers, reviews } = schema;
+const { readers, readerGigs, readerArtists, readerAlbums, albums, artists, articles, gigs, releases, citySearches, covers, reviews } = schema;
 
 const DAY = 86_400_000;
 /** Album review pages in the general news feeds. */
@@ -62,7 +62,9 @@ export type Sources = {
     stats?: Record<string, number>,
   ) => Promise<FoundGig[]>;
   /** A slower city-wide source with a monthly call limit (JamBase), searched about once a week per city. Optional. */
-  weeklyCityGigs?: (...args: [...Parameters<NonNullable<Sources["cityGigs"]>>, maxCalls?: number]) => Promise<FoundGig[]>;
+  weeklyCityGigs?: (...args: [...Parameters<NonNullable<Sources["cityGigs"]>>, maxCalls?: number, changedSince?: Date]) => Promise<FoundGig[]>;
+  /** A free city-wide source reaching a year ahead (Ticketmaster), searched about once a week per city. Optional. */
+  yearCityGigs?: (city: City, from: string, to: string) => Promise<FoundGig[]>;
   /** How many calls that source may be sent for one city now, by whether it's the city's first search. Without it, any number. */
   weeklyAllowance?: (first: boolean, now: Date) => Promise<number>;
   topAlbums: (user: string) => Promise<AlbumPlays[]>;
@@ -104,10 +106,8 @@ export const liveSources: Sources = {
     ]);
     return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   },
-  gigs: async (name) => {
-    const [bit, tm] = await Promise.allSettled([bandsintownGigs(name), ticketmasterGigs(name)]);
-    return [...(bit.status === "fulfilled" ? bit.value : []), ...(tm.status === "fulfilled" ? tm.value : [])];
-  },
+  gigs: (name) => bandsintownGigs(name).catch(() => []),
+  yearCityGigs: process.env.TICKETMASTER_API_KEY ? (city, from, to) => ticketmasterCityGigs(city, from, to) : undefined,
   cityGigs: async (city, from, to, followed, allActsUntil, stats) => {
     const events = await skiddleCityEvents(city, from, to);
     if (stats) {
@@ -117,9 +117,12 @@ export const liveSources: Sources = {
     return matchSkiddle(events, followed, allActsUntil);
   },
   weeklyAllowance: async (first, now) => (process.env.JAMBASE_API_KEY ? jambaseAllowance(await jambaseQuota(), first, now) : JAMBASE_MAX_PAGES),
-  weeklyCityGigs: async (city, from, to, followed, allActsUntil, stats, maxCalls) => {
-    const events = await jambaseCityEvents(city, from, to, fetch, maxCalls);
-    if (stats) stats.jambaseEvents = events.length;
+  weeklyCityGigs: async (city, from, to, followed, allActsUntil, stats, maxCalls = JAMBASE_MAX_PAGES, changedSince) => {
+    const events = await jambaseCityEvents(city, from, to, fetch, maxCalls, changedSince);
+    if (stats) {
+      stats.jambaseEvents = events.length;
+      if (events.length >= maxCalls * 100) stats.jambaseCutShort = 1;
+    }
     return matchJamBase(events, followed, allActsUntil);
   },
   // Deezer allows 50 requests every 5 seconds; a short pause keeps well under it.
@@ -418,7 +421,7 @@ export async function runDaily(
   });
   if (gigsDone < due.length) ranOut("artist gigs");
 
-  // City-wide sources (Skiddle, JamBase): one search per reader city, matched to every followed artist.
+  // City-wide sources (Skiddle, JamBase, Ticketmaster): one search per reader city, matched to every followed artist.
   if (src.cityGigs) {
     const names = await db.select({ key: artists.key, name: artists.name }).from(artists).where(inArray(artists.key, everyFollowed));
     const byKey = new Map(names.map((a) => [a.key, a.name]));
@@ -493,7 +496,7 @@ async function trackedArtists(db: AnyDb, col: typeof artists.key | typeof albums
 
 /** Saves gigs, merging with what other sources said about the same show. */
 async function saveGigs(db: AnyDb, found: (FoundGig & { firstSeenAt: Date })[], now: Date) {
-  const rows = found.map(({ artistName: _name, ...g }) => ({ ...g, id: gigId(g), seenAt: now }));
+  const rows = found.map(({ artistName: _name, festivalStart: _start, ...g }) => ({ ...g, id: gigId(g), seenAt: now }));
   for (let i = 0; i < rows.length; i += 300) {
     await db
       .insert(gigs)
@@ -535,7 +538,35 @@ async function claimCity(db: AnyDb, cityKey: string): Promise<boolean> {
   return got.length > 0;
 }
 
-/** Searches one city: Skiddle every time, JamBase about once a week as its calls allow. */
+/**
+ * Festival acts used to be saved under the festival's first day, and still are until their own day is settled. Once an
+ * act is found on a later day, its first-day entry goes, and anyone going keeps their mark.
+ */
+async function moveFestivalActs(db: AnyDb, found: FoundGig[]) {
+  const ids = new Set(found.map(gigId));
+  const moves = new Map(
+    found.flatMap((g) => {
+      const old = g.festivalStart ? gigId({ ...g, date: g.festivalStart }) : null;
+      return old && !ids.has(old) ? [[old, g] as const] : [];
+    }),
+  );
+  if (!moves.size) return;
+  const stale: { id: string; venue: string }[] = [];
+  const keys = [...moves.keys()];
+  for (let i = 0; i < keys.length; i += 500) {
+    stale.push(...(await db.select({ id: gigs.id, venue: gigs.venue }).from(gigs).where(inArray(gigs.id, keys.slice(i, i + 500)))));
+  }
+  for (const { id, venue } of stale) {
+    const g = moves.get(id)!;
+    if (venue !== g.venue) continue; // another show in the same town that day
+    const going = await db.select({ readerId: readerGigs.readerId, createdAt: readerGigs.createdAt }).from(readerGigs).where(eq(readerGigs.gigId, id));
+    if (going.length) await db.insert(readerGigs).values(going.map((r) => ({ ...r, gigId: gigId(g) }))).onConflictDoNothing();
+    await db.delete(readerGigs).where(eq(readerGigs.gigId, id));
+    await db.delete(gigs).where(eq(gigs.id, id));
+  }
+}
+
+/** Searches one city: Skiddle every time, JamBase and Ticketmaster about once a week, JamBase only as its calls allow. */
 async function searchCity(
   db: AnyDb,
   src: Sources,
@@ -543,26 +574,68 @@ async function searchCity(
 ): Promise<Record<string, number>> {
   const iso = (days: number) => new Date(now.getTime() + days * DAY).toISOString().slice(0, 10);
   const from = iso(0);
-  // JamBase's free tier returns six months of dates; anything in its last fortnight has only just rolled into range.
-  const jambaseHorizon = iso(168);
-  const jambaseTo = iso(182);
+  const jambaseTo = iso(JAMBASE_DAYS);
+  const weekAgo = new Date(now.getTime() - 7 * DAY);
   const stats: Record<string, number> = { saved: 0 };
   let found = await src.cityGigs!(city, from, iso(365), followed, home ? iso(PICKS_DAYS) : undefined, stats);
-  const [last] = await db
-    .select({ at: citySearches.searchedAt })
-    .from(citySearches)
-    .where(and(eq(citySearches.source, "jambase"), eq(citySearches.cityKey, city.key)));
+  const past = await db.select().from(citySearches).where(eq(citySearches.cityKey, city.key));
+  const ranAt = (source: string) => past.find((r) => r.source === source)?.searchedAt;
+
+  const last = ranAt("jambase");
+  // The last date JamBase has been read up to. Shows beyond it have only just come into range, so they aren't news.
+  const savedReach = ranAt("jambase-reach");
+  const oldReach = (savedReach ?? new Date((last?.getTime() ?? 0) + JAMBASE_DAYS * DAY)).toISOString().slice(0, 10);
+  let reach = last ? oldReach : from;
   let searched = false;
-  if (src.weeklyCityGigs && (!last || last.at < new Date(now.getTime() - 7 * DAY))) {
+  let readInFull = false;
+  if (src.weeklyCityGigs) {
+    // Every act is kept, not only followed ones: whoever signs up next may follow others, and it is a while until the next search.
+    const search = async (start: string, calls: number | undefined, changedSince?: Date) => {
+      const got: Record<string, number> = {};
+      const gigsFound = await src.weeklyCityGigs!(city, start, jambaseTo, followed, jambaseTo, got, calls, changedSince);
+      found = [...found, ...gigsFound];
+      stats.jambaseEvents = (stats.jambaseEvents ?? 0) + (got.jambaseEvents ?? 0);
+      // Soonest come first, so a search cut short has read up to the last date it returned.
+      return got.jambaseCutShort ? gigsFound.reduce((max, g) => (g.date > max ? g.date : max), start) : jambaseTo;
+    };
+    const allowance = async (urgent: boolean) => (src.weeklyAllowance ? await src.weeklyAllowance(urgent, now) : undefined);
     try {
-      const calls = src.weeklyAllowance ? await src.weeklyAllowance(!last, now) : undefined;
-      if (calls !== 0) {
-        // Every act is kept, not only followed ones: whoever signs up next may follow others, and it is a while until the next search.
-        found = [...found, ...(await src.weeklyCityGigs(city, from, jambaseTo, followed, jambaseTo, stats, calls))];
-        searched = true;
+      if (!last || last < weekAgo) {
+        const calls = await allowance(!last);
+        if (calls === 0) stats.jambaseWaiting = 1;
+        else {
+          // Once a city has been read in full, only what's new or changed is asked for, with a day's overlap.
+          const since = last && ranAt("jambase-full") ? new Date(last.getTime() - DAY) : undefined;
+          const got = await search(from, calls, since);
+          if (!since) {
+            reach = got;
+            readInFull = true;
+          }
+          searched = true;
+        }
+      }
+      // Each week another week of dates comes into range. Reading just those takes a call or two, so it doesn't wait its
+      // turn like other repeat searches: waiting is how shows six months off went missing.
+      if (last && reach <= iso(JAMBASE_DAYS - 7)) {
+        const calls = await allowance(true);
+        if (calls !== 0) reach = await search(reach, calls);
       }
     } catch (e) {
       errors.push(`jambase ${city.key}: ${(e as Error).message}`);
+    }
+    if (last || searched) stats.jambaseDaysAhead = Math.round((Date.parse(reach) - Date.parse(from)) / DAY);
+  }
+
+  const lastYear = ranAt("ticketmaster");
+  let searchedYear = false;
+  if (src.yearCityGigs && (!lastYear || lastYear < weekAgo)) {
+    try {
+      const got = await src.yearCityGigs(city, from, iso(365));
+      stats.ticketmasterGigs = got.length;
+      found = [...found, ...got];
+      searchedYear = true;
+    } catch (e) {
+      errors.push(`ticketmaster ${city.key}: ${(e as Error).message}`);
     }
   }
   found = dedupe(found);
@@ -585,15 +658,19 @@ async function searchCity(
   await saveGigs(
     db,
     found.map((g) => {
+      if (g.source === "ticketmaster") return { ...g, firstSeenAt: lastYear ? now : new Date(0) };
       if (g.source !== "jambase") return { ...g, firstSeenAt: firstSeen };
       // JamBase's first search of a city is old news too, even where Skiddle has already been searched.
-      // JamBase only looks six months ahead, so a show that has just come into range isn't necessarily new.
-      return { ...g, firstSeenAt: last && g.date < jambaseHorizon ? now : new Date(0) };
+      return { ...g, firstSeenAt: last && g.date < oldReach ? now : new Date(0) };
     }),
     now,
   );
   stats.saved = found.length;
+  await moveFestivalActs(db, found);
   if (searched) await markSearched(db, "jambase", city.key, now);
+  if (readInFull) await markSearched(db, "jambase-full", city.key, now);
+  if (stats.jambaseDaysAhead !== undefined && (searched || reach > oldReach)) await markSearched(db, "jambase-reach", city.key, new Date(reach));
+  if (searchedYear) await markSearched(db, "ticketmaster", city.key, now);
   return stats;
 }
 

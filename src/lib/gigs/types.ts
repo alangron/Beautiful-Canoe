@@ -14,6 +14,8 @@ export type FoundGig = {
   source: "bandsintown" | "ticketmaster" | "skiddle" | "jambase";
   /** The act's name as billed, when the artist may be new to us (hometown picks). */
   artistName?: string;
+  /** A festival's first day, when this act plays a later one. The act may be saved under that day already. */
+  festivalStart?: string;
 };
 
 export function gigId(g: Pick<FoundGig, "artistKey" | "date" | "city">): string {

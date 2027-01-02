@@ -564,10 +564,17 @@ export function buildIssue(input: {
   const announcedSince = now.getTime() - ANNOUNCED_DAYS * DAY;
   const justAnnounced: GigRow[] = [];
   const comingUp: GigRow[] = [];
-  for (const g of [...input.gigs].sort((a, b) => a.date.localeCompare(b.date))) {
+  // Sources can name a show's town differently ("Stretford", "Manchester"), which saves it twice. Listed once, as the
+  // copy the reader marked if there is one.
+  const listed = new Set<string>();
+  const byDate = [...input.gigs].sort((a, b) => a.date.localeCompare(b.date) || Number(goingIds.has(b.id)) - Number(goingIds.has(a.id)));
+  for (const g of byDate) {
     if (!mine(g.artistKey) || g.date < today || g.date > horizon) continue;
     const city = matchCity(g, cities);
     if (!city) continue;
+    const show = `${g.artistKey}|${g.date}|${city.key}`;
+    if (listed.has(show)) continue;
+    listed.add(show);
     const row: GigRow = {
       date: g.date,
       artist: nameOf(g.artistKey),

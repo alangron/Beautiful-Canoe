@@ -19,10 +19,14 @@ export type JamBaseEvent = {
     address?: { addressLocality?: string; addressCountry?: { identifier?: string } };
   };
   offers?: JamBaseOffer[];
-  performer?: { name?: string; "x-isHeadliner"?: boolean }[];
+  /** Festivals date each act. One whose day isn't settled yet is given the festival's first day. */
+  performer?: { name?: string; "x-isHeadliner"?: boolean; "x-performanceDate"?: string }[];
 };
 
 const API = "https://api.data.jambase.com/v3/events";
+
+/** How far ahead the free plan shows events. */
+export const JAMBASE_DAYS = 182;
 
 /** Most calls one city's search takes, at 100 events each. New York has about 3,000 events in range; the soonest come first. */
 export const JAMBASE_MAX_PAGES = 40;
@@ -56,13 +60,17 @@ export function jambaseAllowance(q: JamBaseQuota, first: boolean, now: Date): nu
   return q.usedCalls <= q.quota * passed ? left : 0;
 }
 
-/** Concerts within 20 miles of a city, from the JamBase Data API. Needs JAMBASE_API_KEY. */
+/**
+ * Concerts within 20 miles of a city, soonest first, from the JamBase Data API. Needs JAMBASE_API_KEY.
+ * With `changedSince`, only those added or changed since then, which takes far fewer calls than reading them all again.
+ */
 export async function jambaseCityEvents(
   city: City,
   from: string,
   to: string,
   f: typeof fetch = fetch,
   maxPages = JAMBASE_MAX_PAGES,
+  changedSince?: Date,
 ): Promise<JamBaseEvent[]> {
   const apiKey = process.env.JAMBASE_API_KEY;
   if (!apiKey) return [];
@@ -75,6 +83,7 @@ export async function jambaseCityEvents(
     url.searchParams.set("geoRadiusUnits", "mi");
     url.searchParams.set("eventDateFrom", from);
     url.searchParams.set("eventDateTo", to);
+    if (changedSince) url.searchParams.set("dateModifiedFrom", changedSince.toISOString().replace(/\.\d+Z$/, "Z"));
     url.searchParams.set("perPage", "100");
     url.searchParams.set("page", String(page));
     const res = await f(url, { headers: { Authorization: `Bearer ${apiKey}` } });
@@ -110,13 +119,15 @@ export function bestTicketUrl(e: JamBaseEvent): string | null {
 export function matchJamBase(events: JamBaseEvent[], followed: Map<string, string>, allActsUntil?: string): FoundGig[] {
   const out: FoundGig[] = [];
   for (const e of events) {
-    const date = e.startDate?.slice(0, 10);
+    const start = e.startDate?.slice(0, 10);
     const loc = e.location;
     const town = loc?.address?.addressLocality?.trim();
-    if (e.eventStatus === "cancelled" || !date || !loc?.name || !town) continue;
-    const acts = (e.performer ?? []).map((p) => p.name?.trim() ?? "").filter(Boolean);
-    const everyone = !!allActsUntil && date <= allActsUntil;
-    for (const act of acts) {
+    if (e.eventStatus === "cancelled" || !start || !loc?.name || !town) continue;
+    const billed = (e.performer ?? [])
+      .map((p) => ({ act: p.name?.trim() ?? "", date: p["x-performanceDate"]?.slice(0, 10) || start }))
+      .filter((p) => p.act);
+    for (const { act, date } of billed) {
+      const everyone = !!allActsUntil && date <= allActsUntil;
       const key = artistKey(act);
       if (!key || (!followed.has(key) && !everyone)) continue;
       out.push({
@@ -127,12 +138,13 @@ export function matchJamBase(events: JamBaseEvent[], followed: Map<string, strin
         country: loc.address?.addressCountry?.identifier ?? "GB",
         lat: num(loc.geo?.latitude),
         lon: num(loc.geo?.longitude),
-        lineup: acts.filter((a) => artistKey(a) !== key),
+        lineup: billed.filter((p) => p.date === date && artistKey(p.act) !== key).map((p) => p.act),
         eventName: e.name?.trim() || null,
         ticketUrl: bestTicketUrl(e),
         soldOut: false,
         source: "jambase",
         artistName: act,
+        ...(date > start ? { festivalStart: start } : {}),
       });
     }
   }
