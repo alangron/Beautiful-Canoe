@@ -83,15 +83,17 @@ export async function chooseFamily(opts: {
   madeBy: (mbid: string, title: string) => Promise<boolean>;
   core: (mbid: string) => Promise<Set<string>>;
   stop?: () => boolean;
+  /** Told of each candidate `core` or `madeBy` turned down. */
+  ruledOut?: (c: FamilyCandidate) => Promise<void>;
   /** Picks wanted: fewer than a full week when topping one up. */
   want?: number;
 }): Promise<FamilyPick[]> {
   const byArtist = new Map<string, IssueAlbum[]>();
   for (const al of opts.albums) byArtist.set(al.artistKey, [...(byArtist.get(al.artistKey) ?? []), al]);
   const shortlist = opts.candidates
-    .flatMap(({ link, from, fromMbid }) => {
-      const album = startingAlbum(byArtist.get(link.key) ?? []);
-      return album ? [{ link, from, fromMbid, album }] : [];
+    .flatMap((c) => {
+      const album = startingAlbum(byArtist.get(c.link.key) ?? []);
+      return album ? [{ ...c, album }] : [];
     })
     .slice(0, FAMILY_SHORTLIST);
   const picks: FamilyPick[] = [];
@@ -120,7 +122,10 @@ export async function chooseFamily(opts: {
       people = people.filter((p) => !inBand(p.to) || core.has(p.mbid));
     }
     people = people.map((p) => ({ ...p, core: true }));
-    if (!people.length || !(await opts.madeBy(link.mbid, album.title))) continue;
+    if (!people.length || !(await opts.madeBy(link.mbid, album.title))) {
+      await opts.ruledOut?.(r);
+      continue;
+    }
     picks.push({
       artistKey: link.key,
       artist: link.name,
