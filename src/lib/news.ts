@@ -38,6 +38,14 @@ export const VIDEO_FEEDS: Feed[] = [
   { name: "COLORS", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC2Qw1dzXDBAZPwS7zm37g8g" },
   { name: "Audiotree", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCWjmAUHmajb1-eo5WKk_22A" },
   { name: "theneedledrop", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCt7fwAhXDy3oNFTAzF2o8Pw" },
+  { name: "BBC Music", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCZtDUmC3W7j25XHZWFT_XgQ" },
+  { name: "BBC Radio 1", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC-FQUIVQ-bZiefzBiQAa8Fw" },
+  { name: "BBC Radio 6 Music", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCqV-eYI6gwAYxQowEWosBkA" },
+  { name: "triple j", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCd2KNtfphz8HvYzM4pwtHmg" },
+  { name: "Genius", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCyFZMEnm1il5Wv3a6tPscbA" },
+  { name: "Pitchfork", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC7kI8WjpCfFoMSNDuRh_4lA" },
+  { name: "Paste", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC_PscE_7n8SiMspieMGMK_A" },
+  { name: "WFUV", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCCpd6qvE03uwMqoHwMfulSg" },
 ];
 
 export type FeedItem = {
@@ -120,6 +128,8 @@ export async function readFeed(feed: Feed, kind: "news" | "video" = "news"): Pro
   const out = await parser.parseURL(feed.url);
   return out.items
     .filter((i) => i.title && i.link)
+    // Shorts are mostly clips and chat, not sessions or reviews.
+    .filter((i) => kind !== "video" || !i.link!.includes("/shorts/"))
     .map((i) => ({
       title: i.title!.trim(),
       url: i.link!,
