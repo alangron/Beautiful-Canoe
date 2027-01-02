@@ -107,7 +107,7 @@ export type FamilyTreePick = {
   people: Relative[];
   album: { title: string; year: number | null; scores: { source: string; text: string; url: string | null }[]; wikiUrl: string | null; deezerUrl: string; spotifyUrl: string; cover?: string | null };
 };
-/** A saved "Family tree" pick, as chosen by the discover job. */
+/** A saved "Family tree" pick, as chosen by the family tree job. */
 export type IssueFamilyPick = {
   artist: string;
   from: string;

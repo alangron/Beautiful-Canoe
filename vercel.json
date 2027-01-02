@@ -10,6 +10,7 @@
     { "path": "/api/cron?part=archive", "schedule": "7 3 * * *" },
     { "path": "/api/cron?part=extra&run=2", "schedule": "17 3 * * *" },
     { "path": "/api/cron", "schedule": "17 4 * * *" },
+    { "path": "/api/cron?part=family-tree", "schedule": "37 4 * * *" },
     { "path": "/api/cron?part=homework", "schedule": "57 4 * * *" },
     { "path": "/api/cron?part=discover", "schedule": "17 5 * * *" },
     { "path": "/api/cron?part=extra&run=3", "schedule": "37 5 * * *" },
@@ -17,6 +18,11 @@
     { "path": "/api/cron?part=spotify&run=2", "schedule": "37 6 * * *" },
     { "path": "/api/cron?part=check", "schedule": "7 6 * * *" },
     { "path": "/api/weekly-email", "schedule": "7 7 * * *" },
-    { "path": "/api/weekly-email?run=2", "schedule": "7 10 * * *" }
+    { "path": "/api/weekly-email?run=2", "schedule": "7 10 * * *" },
+    { "path": "/api/cron?part=family&run=3", "schedule": "7 11 * * *" },
+    { "path": "/api/cron?part=family-tree&run=2", "schedule": "7 13 * * *" },
+    { "path": "/api/cron?part=family-tree&run=3", "schedule": "7 15 * * *" },
+    { "path": "/api/cron?part=family-tree&run=4", "schedule": "7 17 * * *" },
+    { "path": "/api/cron?part=family-tree&run=5", "schedule": "7 19 * * *" }
   ]
 }

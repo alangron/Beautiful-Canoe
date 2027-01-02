@@ -3,6 +3,7 @@ import { runArchive } from "@/jobs/archive";
 import { runCheck } from "@/jobs/check";
 import { runDiscover } from "@/jobs/discover";
 import { runFamily } from "@/jobs/family";
+import { runFamilyTree } from "@/jobs/family-tree";
 import { runHomework } from "@/jobs/homework";
 import { runSpotify } from "@/jobs/spotify";
 import { runAlbums, runDaily, runExtra } from "@/jobs/weekly";
@@ -17,8 +18,9 @@ export async function GET(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
   // part=extra: release radar and reviews (MusicBrainz is slow, so it runs as its own job).
-  // part=discover: Last.fm similar artists and each reader's weekly "New to you" and "Family tree" artists.
+  // part=discover: Last.fm similar artists and each reader's weekly "New to you" artist.
   // part=family: who the people in each followed artist also play with (MusicBrainz), for "Family tree".
+  // part=family-tree: each reader's "Family tree" acts for the coming Saturday, picked over the week before.
   // part=homework: albums by the acts on bills readers are going to soon.
   // part=spotify: Spotify pages for the albums in readers' issues (MusicBrainz).
   // part=albums: artists' albums and their reviews (Last.fm, Wikipedia); the daily job does some too.
@@ -37,6 +39,8 @@ export async function GET(request: Request) {
           ? await logged(db, `discover${run}`, () => runDiscover(db))
           : part === "family"
             ? await logged(db, `family${run}`, () => runFamily(db))
+            : part === "family-tree"
+              ? await logged(db, `family-tree${run}`, () => runFamilyTree(db))
             : part === "homework"
               ? await logged(db, "homework", () => runHomework(db))
               : part === "spotify"
