@@ -93,8 +93,9 @@ describe("many readers at once", () => {
     expect(checked.sort()).toEqual(["a act 0", "a act 1", "b act 0", "b act 1"]);
     const none = await runAlbums(db, src, NOW, DEFAULT_LIMITS, { budgetMs: 0 });
     expect(none.albumsChecked).toBe(0);
+    expect(none).toMatchObject({ artistsLeft: 0, albumsLeft: 16 });
     expect(none.errors).toContain("stopped at album reviews: out of time, the rest carries over to the next run");
-    expect((await runAlbums(db, src, NOW)).albumsChecked).toBe(16);
+    expect(await runAlbums(db, src, NOW)).toMatchObject({ albumsChecked: 16, albumsLeft: 0 });
   });
 
   it("stops asking Wikipedia once it keeps refusing", async () => {
