@@ -232,10 +232,10 @@ describe("daily job and issue", () => {
     expect(calls).toBe(firstCalls); // not again within the week
     const day = (n: number) => new Date(NOW.getTime() + n * 86400000).toISOString().slice(0, 10);
     const show = (date: string, venue: string) => ({ ...events[0], startDate: `${date}T19:00:00`, location: { ...events[0].location!, name: venue } });
-    events.push(show(day(60), "Hope Works"), show(day(178), "Tramlines"));
+    events.push(show(day(60), "Hope Works"), show(day(186), "Tramlines"));
     const later = new Date(NOW.getTime() + 8 * 86400000);
     await runDaily(db, withJb, later);
-    expect(calls).toBe(firstCalls * 2);
+    expect(calls).toBe(firstCalls * 3); // what has changed, and the week of dates newly in range
     const after = (await loadIssue(db, "tok", later))!;
     // A newly listed show is news; one that has only just come into JamBase's six-month range is not.
     expect(after.justAnnounced.map((x) => x.venue)).toEqual([expect.stringContaining("Hope Works")]);

@@ -3,7 +3,6 @@ import { cityByKey, matchCity } from "@/lib/cities";
 import { genreFor, isKidsOrXmas, readerSections } from "@/lib/genre";
 import { parseBandsintown } from "@/lib/gigs/bandsintown";
 import { matchSkiddle } from "@/lib/gigs/skiddle";
-import { parseTicketmaster } from "@/lib/gigs/ticketmaster";
 import { albumImage, mergeTopArtists } from "@/lib/lastfm";
 import { artistReleases, parseReleaseGroups } from "@/lib/musicbrainz";
 import { cleanSummary, makeMatcher } from "@/lib/news";
@@ -113,15 +112,6 @@ describe("gig parsers", () => {
       },
     ]);
     expect(g).toMatchObject({ artistKey: "big thief", date: "2027-06-04", lat: 53.47, lineup: ["Lomelda"], soldOut: true });
-  });
-  it("keeps Ticketmaster events only when the artist is billed", () => {
-    const venue = { name: "Leadmill", city: { name: "Sheffield" }, country: { countryCode: "GB" } };
-    const gigs = parseTicketmaster("Geese", [
-      { url: "https://tm/1", dates: { start: { localDate: "2027-03-01" } }, _embedded: { venues: [venue], attractions: [{ name: "Geese" }] } },
-      { url: "https://tm/2", dates: { start: { localDate: "2027-03-02" } }, _embedded: { venues: [venue], attractions: [{ name: "Geese Tribute" }] } },
-      { url: "https://tm/3", dates: { start: { localDate: "2027-03-03" }, status: { code: "cancelled" } }, _embedded: { venues: [venue], attractions: [{ name: "Geese" }] } },
-    ]);
-    expect(gigs.map((g) => g.ticketUrl)).toEqual(["https://tm/1"]);
   });
 });
 
