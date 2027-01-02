@@ -706,14 +706,17 @@ export async function runAlbums(
   limits = DEFAULT_LIMITS,
   { readerId, budgetMs = DAILY_BUDGET_MS }: { readerId?: string; budgetMs?: number } = {},
 ) {
-  const report = { listed: 0, albumsChecked: 0, errors: [] as string[] };
+  // `artistsLeft` (albums not listed yet) and `albumsLeft` (reviews not looked up yet) wait for a later run.
+  const report = { listed: 0, albumsChecked: 0, artistsLeft: 0, albumsLeft: 0, errors: [] as string[] };
+  /** How many rows matched in all, whatever the query's limit. */
+  const total = sql<number>`(count(*) over ())::int`;
   const started = Date.now();
   const timeUp = (share: number) => Date.now() - started >= budgetMs * share;
   const mine = db.select({ key: readerArtists.artistKey }).from(readerArtists).where(readerId ? eq(readerArtists.readerId, readerId) : undefined);
 
   const top = mostPlayed(db);
   const needAlbums = await db
-    .select({ key: artists.key, name: artists.name, weight: top.weight })
+    .select({ key: artists.key, name: artists.name, weight: top.weight, total })
     .from(artists)
     .leftJoin(top, eq(top.key, artists.key))
     .where(
@@ -724,6 +727,7 @@ export async function runAlbums(
     )
     .orderBy(byPlays)
     .limit(limits.tagArtists);
+  report.artistsLeft = needAlbums[0]?.total ?? 0;
   const list = async (a: { key: string; name: string }) => {
     try {
       const titles = await src.artistAlbums(a.name);
@@ -734,10 +738,14 @@ export async function runAlbums(
       if (rows.length) await db.insert(albums).values(rows).onConflictDoNothing();
       await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
       report.listed++;
+      report.artistsLeft--;
     } catch (e) {
       report.errors.push(`albums ${a.name}: ${(e as Error).message}`);
       // An act Last.fm doesn't know has no albums to list, so it isn't asked for again every night.
-      if (e instanceof LastfmError && e.code === 6) await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
+      if (e instanceof LastfmError && e.code === 6) {
+        await db.update(artists).set({ albumsAt: now }).where(eq(artists.key, a.key));
+        report.artistsLeft--;
+      }
     }
   };
   const listed =
@@ -764,7 +772,7 @@ export async function runAlbums(
   report.errors.push(...first.errors);
 
   const unchecked = await db
-    .select({ key: albums.key, title: albums.title, artist: artists.name })
+    .select({ key: albums.key, title: albums.title, artist: artists.name, total })
     .from(albums)
     .innerJoin(artists, eq(albums.artistKey, artists.key))
     .leftJoin(top, eq(top.key, albums.artistKey))
@@ -777,11 +785,13 @@ export async function runAlbums(
     // Never properly checked first, then the most-played artists.
     .orderBy(sql`(${albums.checkedAt} is null or ${missedEdition}) desc`, byPlays, sql`${albums.checkedAt} asc`)
     .limit(Math.max(0, limits.albumChecks - first.checked - first.errors.length));
+  report.albumsLeft = unchecked[0]?.total ?? 0;
   let streak = 0;
   const checked = await inParallel(unchecked, LOOKUPS, () => timeUp(1) || streak >= REFUSALS, async (al) => {
     try {
       await checkAlbum(db, src, al, now);
       report.albumsChecked++;
+      report.albumsLeft--;
       streak = 0;
     } catch (e) {
       report.errors.push(`acclaim ${al.artist} – ${al.title}: ${(e as Error).message}`);

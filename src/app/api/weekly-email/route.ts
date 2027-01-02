@@ -13,6 +13,8 @@ export async function GET(request: Request) {
   }
   if (!emailConfigured()) return Response.json({ skipped: "email not configured" });
   const db = getDb();
-  const report = await logged(db, "email", () => sendWeeklyEmails(db, { site: siteUrl(new URL(request.url).host) }));
+  // The second run has a report of its own, so it can't hide how many emails the first one sent.
+  const job = new URL(request.url).searchParams.get("run") === "2" ? "email-2" : "email";
+  const report = await logged(db, job, () => sendWeeklyEmails(db, { site: siteUrl(new URL(request.url).host) }));
   return Response.json(report);
 }
